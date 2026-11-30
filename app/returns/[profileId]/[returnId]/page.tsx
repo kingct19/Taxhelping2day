@@ -13,7 +13,7 @@ import { ReviewTab } from "@/components/return-workspace/review-tab";
 import { SubpageNav } from "@/components/subpage-nav";
 import { advanceEngagement, openNextYear, saveReturnWorkflow, sendBackEngagement } from "@/lib/actions";
 import { requireProfile } from "@/lib/auth";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { refreshOpenPackets } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
 import { missingOrganizer, type GateInput } from "@/lib/engagement";
@@ -97,6 +97,7 @@ export default async function ReviewPage({
     desk: item.desk,
   });
   const clientName = client.name || client.email || "Unnamed customer";
+  const photos = await clerkPhotosByEmail([client.email]);
   const yearLabel = `${item.taxYear} ${taxpayerTypeLabel(item.taxpayerType).toLowerCase()} return`;
 
   return (
@@ -113,7 +114,7 @@ export default async function ReviewPage({
       ) : null}
       <ReturnHeader
         clientName={clientName}
-        avatar={avatarUrl(client.id, client.avatarPath)}
+        avatar={shownAvatar(client.id, client.avatarPath, client.email, photos)}
         yearLabel={yearLabel}
         email={client.email}
         preparer={authors.get(item.owner ?? "") || "Unassigned"}

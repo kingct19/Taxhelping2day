@@ -24,6 +24,7 @@ import { emptyIntake } from "@/lib/filing-needs";
 import { seasonFor } from "@/lib/season";
 import { refreshProfileLetters } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
+import { clerkPhotosByEmail } from "@/lib/clerk-photos";
 import { firm } from "@/lib/firm";
 import { replyExpectation, summarizeHours } from "@/lib/office-hours";
 import { requestThreads } from "@/lib/request-thread";
@@ -100,6 +101,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
     })),
   });
   const owner = current?.owner ? await store.getProfile(current.owner) : null;
+  const ownerPhoto = owner ? (await clerkPhotosByEmail([owner.email])).get(owner.email.toLowerCase()) ?? null : null;
   const authors = new Map<string, string>([[profile.id, profile.name || "You"]]);
   if (owner) authors.set(owner.id, owner.name || firm.representative);
   const visible = messages.filter((message) => message.kind !== "note");
@@ -278,7 +280,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
               <CardHeading icon={UserRoundIcon} title="Your tax professional" />
               <div className="flex items-center gap-3">
                 {owner ? (
-                  <PortalAvatar id={owner.id} name={owner.name} email={owner.email} avatarPath={owner.avatarPath} className="size-9" />
+                  <PortalAvatar id={owner.id} name={owner.name} email={owner.email} avatarPath={owner.avatarPath} imageUrl={ownerPhoto} className="size-9" />
                 ) : (
                   <PortalAvatar id="firm" name={firm.representative} email={firm.email} avatarPath={null} className="size-9" />
                 )}

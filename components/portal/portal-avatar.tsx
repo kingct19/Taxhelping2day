@@ -6,19 +6,22 @@ export function PortalAvatar({
   name,
   email,
   avatarPath,
+  imageUrl = null,
   className,
 }: {
   id: string;
   name: string;
   email: string;
   avatarPath: string | null;
+  imageUrl?: string | null;
   className?: string;
 }) {
-  if (avatarPath) {
+  const src = avatarPath ? `/files/avatars/${id}?v=${encodeURIComponent(avatarPath)}` : imageUrl;
+  if (src) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={`/files/avatars/${id}?v=${encodeURIComponent(avatarPath)}`}
+        src={src}
         alt=""
         className={cn("size-8 rounded-full object-cover", className)}
       />

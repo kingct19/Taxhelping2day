@@ -6,7 +6,7 @@ import { ContactsDirectory, type ContactRow } from "@/components/contacts/contac
 import { buttonVariants } from "@/components/ui/button-variants";
 import { inviteDescription } from "@/lib/sign-in-methods";
 import { getStore } from "@/lib/store";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { filingTypesOf, taxpayerTypeLabel, taxpayerTypes, type TaxpayerType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +48,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
   const segment = segmentQuery && isSegment(segmentQuery) ? segmentQuery : saved && isSegment(saved) ? saved : "all";
   const store = getStore();
   const [profiles, catalog, methods] = await Promise.all([store.listProfiles(), store.getFilingCatalog(), store.getSignInMethods()]);
+  const photos = await clerkPhotosByEmail(profiles.map((profile) => profile.email));
   const rows = profiles.filter((profile) => profile.role === "client");
   const visible = rows.filter((client) => {
     switch (segment) {
@@ -73,7 +74,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
     spouseName: client.spouseName,
     taxpayerType: client.taxpayerType,
     filingTypes: filingTypesOf(client),
-    photo: avatarUrl(client.id, client.avatarPath),
+    photo: shownAvatar(client.id, client.avatarPath, client.email, photos),
     added: addedOn(client.createdAt),
   }));
 

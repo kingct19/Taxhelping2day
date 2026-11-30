@@ -4,7 +4,7 @@ import { TeammateBadges, TeammateEditor } from "@/components/settings/teammate-e
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card, CardContent } from "@/components/ui/card";
 import { requireProfile } from "@/lib/auth";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { inviteDescription } from "@/lib/sign-in-methods";
 import { getStore } from "@/lib/store";
 
@@ -24,6 +24,7 @@ export default async function TeammatesPage() {
   const current = await requireProfile("staff");
   const store = getStore();
   const [profiles, methods] = await Promise.all([store.listProfiles(), store.getSignInMethods()]);
+  const photos = await clerkPhotosByEmail(profiles.map((profile) => profile.email));
   const owner = current.staffRank === "owner";
   const people = profiles
     .filter((profile) => profile.role === "staff")
@@ -31,7 +32,7 @@ export default async function TeammatesPage() {
       id: person.id,
       name: person.name,
       email: person.email,
-      avatar: avatarUrl(person.id, person.avatarPath),
+      avatar: shownAvatar(person.id, person.avatarPath, person.email, photos),
       staffRank: person.staffRank,
       staffStatus: person.staffStatus,
     }));

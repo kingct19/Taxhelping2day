@@ -22,3 +22,8 @@ npm-debug.log*
 
 # typescript
 *.tsbuildinfo
+
+# tests
+/playwright-report/
+/test-results/
+/e2e/.auth/

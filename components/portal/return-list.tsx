@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { PortalAvatar } from "@/components/portal/portal-avatar";
+import { type ReturnWorker } from "@/components/portal/return-worker";
 import { RememberLink } from "@/components/remember-view";
 import { viewCookie } from "@/lib/view-cookie";
 import { cn } from "@/lib/utils";
@@ -13,6 +15,7 @@ export type PortalReturnItem = {
   need: number;
   review: number;
   complete: number;
+  worker: ReturnWorker;
 };
 
 function statusLine(item: PortalReturnItem): string {
@@ -43,13 +46,19 @@ export function ReturnList({ items, selectedId }: { items: PortalReturnItem[]; s
               scroll={false}
               onClick={() => setPressed(item.id)}
               className={cn(
-                "grid gap-0.5 rounded-lg px-3 py-2 text-left transition-colors duration-300 ease-out",
+                "rounded-lg px-3 py-2 text-left transition-colors duration-300 ease-out",
                 active ? "bg-secondary" : "hover:bg-muted",
               )}
             >
-              <span className="truncate text-sm font-medium">{item.title}</span>
-              <span className="text-xs text-muted-foreground">Form {item.form}</span>
-              <span className="text-xs text-muted-foreground">{statusLine(item)}</span>
+              <span className="flex items-start gap-2">
+                <PortalAvatar id={item.worker.id} name={item.worker.name} email={item.worker.email} avatarPath={item.worker.avatarPath} imageUrl={item.worker.imageUrl} className="mt-0.5 size-8 text-[10px]" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{item.title}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{item.worker.name}</span>
+                  <span className="block text-xs text-muted-foreground">Form {item.form}</span>
+                  <span className="block text-xs text-muted-foreground">{statusLine(item)}</span>
+                </span>
+              </span>
             </RememberLink>
           );
         })}

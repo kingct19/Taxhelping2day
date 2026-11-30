@@ -25,6 +25,13 @@ export const firm = {
   designationLabel: "Enrolled Agent",
 };
 
+export function phoneCallHref(phone: string): string | null {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length === 10) return `tel:+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `tel:+${digits}`;
+  return null;
+}
+
 export function staffEmails(): string[] {
   const raw = process.env.STAFF_EMAILS ?? `${firm.email},chandler@studiosozo.dev,kingchandler19@gmail.com`;
   return raw

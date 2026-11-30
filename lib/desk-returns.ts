@@ -1,5 +1,5 @@
 import { runDueAutomations } from "@/lib/automation-run";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { advanceBlocker, sendBackBlocker } from "@/lib/engagement";
 import { staffNext } from "@/lib/next-action";
 import { requestThreads } from "@/lib/request-thread";
@@ -57,6 +57,7 @@ export async function loadDeskReturns(): Promise<DeskReturn[]> {
   ]);
   const tagName = new Map(firmTags.map((tag) => [tag.id, tag.name]));
   const people = new Map(profiles.map((person) => [person.id, person]));
+  const photos = await clerkPhotosByEmail(profiles.map((person) => person.email));
   const clientIds = [...new Set(returns.map((item) => item.profileId))];
   const packs = await Promise.all(
     clientIds.map(async (id) => {
@@ -110,7 +111,7 @@ export async function loadDeskReturns(): Promise<DeskReturn[]> {
         stage,
         clientName,
         clientEmail: profile?.email ?? "",
-        avatar: avatarUrl(item.profileId, profile?.avatarPath),
+        avatar: shownAvatar(item.profileId, profile?.avatarPath, profile?.email, photos),
         entity: item.entity,
         taxpayerType: item.taxpayerType,
         taxYear: item.taxYear,

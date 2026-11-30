@@ -2,6 +2,7 @@
 
 import { type ReactNode } from "react";
 import { useSavedState } from "@/hooks/use-saved-state";
+import { ReturnWorkerCard, type ReturnWorker } from "@/components/portal/return-worker";
 import { StageChecklist } from "@/components/portal/stage-checklist";
 import { ReturnPanelFade } from "@/components/return-workspace/panel-fade";
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -27,6 +28,7 @@ function DocumentBody({
   canceled = false,
   stage,
   summary,
+  worker,
   cancel,
   counts,
   panels,
@@ -37,6 +39,7 @@ function DocumentBody({
   canceled?: boolean;
   stage: ClientStage;
   summary: string;
+  worker: ReturnWorker;
   cancel: ReactNode;
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
@@ -50,6 +53,7 @@ function DocumentBody({
         <p className="max-w-2xl text-sm text-muted-foreground">
           You cancelled this return. The firm can see it as canceled. File this year and type again whenever you want to pick it back up.
         </p>
+        <ReturnWorkerCard worker={worker} returnId={returnId} />
       </div>
     );
   }
@@ -58,6 +62,7 @@ function DocumentBody({
     <div className="grid gap-4">
       <StageChecklist stage={stage} />
       <p className="max-w-2xl text-sm text-muted-foreground">{clientStageDetail(stage)}</p>
+      <ReturnWorkerCard worker={worker} returnId={returnId} />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
           <h2 className="font-serif text-2xl">{heading}</h2>
@@ -96,6 +101,7 @@ export function ReturnDocuments({
   canceled = false,
   stage,
   summary,
+  worker,
   cancel,
   counts,
   panels,
@@ -106,13 +112,14 @@ export function ReturnDocuments({
   canceled?: boolean;
   stage: ClientStage;
   summary: string;
+  worker: ReturnWorker;
   cancel: ReactNode;
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
 }) {
   return (
     <ReturnPanelFade panel={returnId} mode="wait">
-      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} summary={summary} cancel={cancel} counts={counts} panels={panels} />
+      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} summary={summary} worker={worker} cancel={cancel} counts={counts} panels={panels} />
     </ReturnPanelFade>
   );
 }

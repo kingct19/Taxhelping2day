@@ -8,49 +8,15 @@ import { ReturnList } from "@/components/portal/return-list";
 import { requireProfile } from "@/lib/auth";
 import { refreshProfileLetters } from "@/lib/docuseal";
 import { currentFilingYear } from "@/lib/automations";
-import { deriveClientStage, documentsForReturn, requirementCards, returnTypeName, type RequirementCardModel, type RequirementStatus } from "@/lib/client-home";
+import { deriveClientStage, documentsForReturn, requirementCards, returnTypeName } from "@/lib/client-home";
+import { clerkPhotosByEmail } from "@/lib/clerk-photos";
+import { documentBucket, returnBucket, returnSummary, workerFor } from "@/lib/portal-documents";
 import { requestThreads } from "@/lib/request-thread";
 import { clientMayCancel } from "@/lib/return-workflow";
 import { seasonFor } from "@/lib/season";
 import { getStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
-
-type DocumentBucket = "need" | "review" | "complete";
-
-function documentBucket(status: RequirementStatus): DocumentBucket {
-  switch (status) {
-    case "needed":
-    case "correction":
-      return "need";
-    case "uploaded":
-    case "under_review":
-      return "review";
-    case "accepted":
-    case "not_applicable":
-      return "complete";
-    default: {
-      const exhaustive: never = status;
-      return exhaustive;
-    }
-  }
-}
-
-function returnBucket(cards: RequirementCardModel[]): DocumentBucket {
-  if (cards.length === 0 || cards.some((card) => documentBucket(card.status) === "need")) return "need";
-  if (cards.some((card) => documentBucket(card.status) === "review")) return "review";
-  return "complete";
-}
-
-function returnSummary(need: number, review: number, complete: number): string {
-  if (need === 0 && review === 0 && complete > 0) return "These records are complete.";
-  const parts: string[] = [];
-  if (need > 0) parts.push(`${need} ${need === 1 ? "file still needs" : "files still need"} to be sent`);
-  if (review > 0) parts.push(`${review} ${review === 1 ? "is" : "are"} under review`);
-  if (complete > 0) parts.push(`${complete} ${complete === 1 ? "is" : "are"} complete`);
-  if (parts.length === 0) return "No records are on this return yet.";
-  return `${parts.join(". ")}.`;
-}
 
 export default async function DocumentsPage({ searchParams }: { searchParams: Promise<{ return?: string }> }) {
   const { return: requested } = await searchParams;
@@ -69,6 +35,10 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const own = returns
     .filter((item) => item.profileId === profile.id && !item.archivedAt)
     .sort((left, right) => Number(left.stage === "canceled") - Number(right.stage === "canceled") || right.taxYear - left.taxYear || left.id.localeCompare(right.id));
+  const ownerIds = [...new Set(own.flatMap((item) => (item.owner ? [item.owner] : [])))];
+  const ownerProfiles = await Promise.all(ownerIds.map((id) => store.getProfile(id)));
+  const owners = new Map(ownerProfiles.flatMap((person) => (person ? [[person.id, person] as const] : [])));
+  const photos = await clerkPhotosByEmail(ownerProfiles.flatMap((person) => (person ? [person.email] : [])));
   const years = [...new Set(own.map((item) => item.taxYear))];
   if (years.length === 0) years.push(currentFilingYear());
   const filingYear = currentFilingYear();
@@ -112,6 +82,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         filings: taxFilings.filter((filing) => filing.returnId === item.id),
         season,
       });
+      const worker = workerFor(item.owner, owners);
       return {
         id: item.id,
         heading: `${year} · ${name.label} · Form ${name.form}`,
@@ -121,6 +92,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         stage,
         canceled: item.stage === "canceled",
         canCancel: clientMayCancel(item.stage),
+        worker: { ...worker, imageUrl: photos.get(worker.email.toLowerCase()) ?? null },
         need: cards.filter((card) => documentBucket(card.status) === "need"),
         review: cards.filter((card) => documentBucket(card.status) === "review"),
         complete: cards.filter((card) => documentBucket(card.status) === "complete"),
@@ -160,6 +132,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
               need: item.need.length,
               review: item.review.length,
               complete: item.complete.length,
+              worker: item.worker,
             }))}
           />
           <ReturnDocuments
@@ -169,6 +142,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             canceled={selected.canceled}
             stage={selected.stage}
             summary={returnSummary(needCount, reviewCount, completeCount)}
+            worker={selected.worker}
             cancel={selected.canCancel ? <CancelReturnButton returnId={selected.id} label={selected.heading} /> : null}
             counts={{ need: needCount, review: reviewCount, complete: completeCount }}
             panels={{

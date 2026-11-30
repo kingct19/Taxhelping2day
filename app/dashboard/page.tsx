@@ -1,6 +1,6 @@
 import { SeasonDashboard, type DashboardFile, type DashboardTask } from "@/components/reports/season-dashboard";
 import { requireProfile } from "@/lib/auth";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { documentsForReturn } from "@/lib/client-home";
 import { emptyIntake } from "@/lib/filing-needs";
 import { requestThreads } from "@/lib/request-thread";
@@ -14,6 +14,7 @@ export default async function DashboardPage() {
   const store = getStore();
   const [profiles, tasks, returns, catalog] = await Promise.all([store.listProfiles(), store.listTasks(), store.listTeamReturns(), store.getFilingCatalog()]);
   const clients = profiles.filter((profile) => profile.role === "client");
+  const photos = await clerkPhotosByEmail(clients.map((client) => client.email));
   const files: DashboardFile[] = [];
   for (const client of clients) {
     const [documents, signatures, identity, messages] = await Promise.all([
@@ -38,7 +39,7 @@ export default async function DashboardPage() {
         profileId: client.id,
         name: client.name,
         email: client.email,
-        avatar: avatarUrl(client.id, client.avatarPath),
+        avatar: shownAvatar(client.id, client.avatarPath, client.email, photos),
         createdAt: client.createdAt,
         taxYear: item.taxYear,
         entity: item.entity,

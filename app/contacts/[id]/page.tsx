@@ -7,7 +7,7 @@ import { ClientSummary } from "@/components/contacts/client-summary";
 import { ClientTabs } from "@/components/contacts/client-tabs";
 import { SubpageNav } from "@/components/subpage-nav";
 import { requireProfile } from "@/lib/auth";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { isClientTab, partitionReturns, type ClientTab } from "@/lib/client-file";
 import { catalogLabel, type FilingCatalog } from "@/lib/filing-catalog";
 import { shortDate } from "@/lib/return-progress";
@@ -56,6 +56,7 @@ export default async function ContactPage({
   const signedCount = signatures.length + clientAuthorizations.filter((item) => item.status === "signed").length;
   const filing = filingTypesOf(client).map((type) => catalogLabel(catalog, type)).join(", ") || "Taxpayer";
   const name = client.name || client.email;
+  const photos = await clerkPhotosByEmail([client.email]);
 
   return (
     <main className="mx-auto grid min-h-0 w-full max-w-6xl flex-1 content-start gap-4 overflow-auto px-4 py-4 md:px-6">
@@ -67,7 +68,7 @@ export default async function ContactPage({
       <ClientHeader
         name={name}
         email={client.email}
-        avatar={avatarUrl(client.id, client.avatarPath)}
+        avatar={shownAvatar(client.id, client.avatarPath, client.email, photos)}
         filing={filing}
         phone={client.phone}
         since={shortDate(client.createdAt)}

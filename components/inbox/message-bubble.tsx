@@ -15,6 +15,11 @@ function uploadedName(body: string): string | null {
   return match?.[1] ?? null;
 }
 
+function previewSrc(url: string): string {
+  if (!url.includes("/files/documents/") || url.includes("preview=1")) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}preview=1`;
+}
+
 function eventFile(message: Message): { name: string; url: string; image: boolean } | null {
   const attachment = message.attachments.find((item) => item.documentId && item.documentId === message.documentId) ?? message.attachments[0];
   const id = message.documentId ?? attachment?.documentId ?? null;
@@ -24,16 +29,28 @@ function eventFile(message: Message): { name: string; url: string; image: boolea
   return { name, url: `/files/documents/${id}${image ? "?preview=1" : ""}`, image };
 }
 
+function messageWhen(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function MessageImage({ name, url }: { name: string; url: string }) {
+  const src = previewSrc(url);
+  return (
+    <a href={src} target="_blank" rel="noopener noreferrer" className="grid w-52 overflow-hidden rounded-xl border bg-muted">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={name} className="h-36 w-full object-contain" />
+      <span className="truncate border-t bg-card px-2.5 py-1.5 text-[11px]">{name}</span>
+    </a>
+  );
+}
+
 function Attachments({ attachments, own }: { attachments: MessageAttachment[]; own: boolean }) {
   const images = attachments.filter((item) => item.type === "image");
   const files = attachments.filter((item) => item.type === "file");
   return (
     <div className={cn("flex flex-col gap-2", own ? "items-end self-end" : "items-start self-start")}>
       {images.map((image) => (
-        <a key={image.id} href={image.url} target="_blank" rel="noopener noreferrer" className="block w-fit overflow-hidden rounded-xl border">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={image.url} alt={image.name} className="max-h-64 max-w-72 object-cover" />
-        </a>
+        <MessageImage key={image.id} name={image.name} url={image.url} />
       ))}
       {files.map((file) => (
         <a key={file.id} href={file.url} className="flex w-64 items-center gap-3 rounded-xl border bg-card px-3 py-2.5 hover:bg-muted/50">
@@ -64,15 +81,22 @@ export function MessageBubble({
   if (message.kind === "note" && viewer === "client") return null;
   if (message.kind === "event") {
     const file = eventFile(message);
+    if (file?.image) {
+      const own = message.authorRole === viewer;
+      return (
+        <div className={cn("flex items-end gap-2", own ? "flex-row-reverse" : "flex-row")}>
+          <PresenceAvatar name={authorName} initials={initials(authorName, authorName)} src={authorAvatar} />
+          <div className={cn("flex max-w-[85%] flex-col gap-1", own ? "items-end" : "items-start")}>
+            <MessageImage name={file.name} url={file.url} />
+            <p className="px-1 text-[11px] text-muted-foreground">{messageWhen(message.createdAt)}</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="grid justify-items-center gap-2">
         <p className="text-center text-xs text-muted-foreground">{message.body}</p>
-        {file?.image ? (
-          <a href={file.url} target="_blank" rel="noopener noreferrer" className="block w-fit overflow-hidden rounded-xl border">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={file.url} alt={file.name} className="max-h-64 max-w-72 object-cover" />
-          </a>
-        ) : file ? (
+        {file ? (
           <a href={file.url} className="flex w-64 items-center gap-3 rounded-xl border bg-card px-3 py-2.5 hover:bg-muted/50">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted">
               <FileIcon className="size-4" />
@@ -85,7 +109,7 @@ export function MessageBubble({
   }
   const own = message.authorRole === viewer && message.kind === "message";
   const note = message.kind === "note";
-  const when = new Date(message.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const when = messageWhen(message.createdAt);
   const showReceipt = viewer === "staff" || own;
   const suffix = showReceipt && message.delivery ? deliveryLabel[message.delivery] : "";
   const attachments = message.attachments ?? [];

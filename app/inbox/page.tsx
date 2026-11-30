@@ -1,7 +1,7 @@
 import { InboxView } from "@/components/inbox/inbox-view";
 import type { InboxConversation, InboxDeskData, InboxFile } from "@/components/inbox/inbox-state";
 import { requireProfile } from "@/lib/auth";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { firm } from "@/lib/firm";
 import { getStore } from "@/lib/store";
 import type { DocumentRecord, Message, Profile } from "@/lib/types";
@@ -43,7 +43,10 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const store = getStore();
   const [inbox, profiles, tasks, tags] = await Promise.all([store.listInbox(), store.listProfiles(), store.listTasks(), store.listTags()]);
   const clients = profiles.filter((profile) => profile.role === "client");
-  const documents = await Promise.all(clients.map(async (client) => ({ profileId: client.id, documents: await store.listDocuments(client.id) })));
+  const [documents, photos] = await Promise.all([
+    Promise.all(clients.map(async (client) => ({ profileId: client.id, documents: await store.listDocuments(client.id) }))),
+    clerkPhotosByEmail(profiles.map((profile) => profile.email)),
+  ]);
   const documentsByProfile = new Map(documents.map((item) => [item.profileId, item.documents]));
   const people = new Map(profiles.map((profile) => [profile.id, profile]));
   const conversations: InboxConversation[] = inbox.conversations.flatMap((conversation) => {
@@ -57,7 +60,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         ...conversation,
         contactName: contact.name || contact.email,
         contactEmail: contact.email,
-        contactAvatar: avatarUrl(contact.id, contact.avatarPath),
+        contactAvatar: shownAvatar(contact.id, contact.avatarPath, contact.email, photos),
         contactPhone: contact.phone,
         contactLocation: locationFor(contact),
         messages,
@@ -71,12 +74,12 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     selectedProfileId: id ?? null,
     teammates: profiles
       .filter((profile) => profile.role === "staff")
-      .map((profile) => ({ id: profile.id, name: profile.name || "Staff", email: profile.email, avatar: avatarUrl(profile.id, profile.avatarPath), staffStatus: profile.staffStatus })),
+      .map((profile) => ({ id: profile.id, name: profile.name || "Staff", email: profile.email, avatar: shownAvatar(profile.id, profile.avatarPath, profile.email, photos), staffStatus: profile.staffStatus })),
     contacts: clients.map((client) => ({
       id: client.id,
       name: client.name || client.email,
       email: client.email,
-      avatar: avatarUrl(client.id, client.avatarPath),
+      avatar: shownAvatar(client.id, client.avatarPath, client.email, photos),
       staffStatus: "active" as const,
       phone: client.phone,
       location: locationFor(client),

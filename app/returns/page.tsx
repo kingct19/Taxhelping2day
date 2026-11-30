@@ -12,7 +12,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { saveReturnWorkflow } from "@/lib/actions";
 import { requireProfile } from "@/lib/auth";
-import { avatarUrl } from "@/lib/avatar";
+import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { staffNext } from "@/lib/next-action";
 import { requestThreads } from "@/lib/request-thread";
 import { isStage, shownStage, stages, type WaitingOn } from "@/lib/return-workflow";
@@ -151,6 +151,7 @@ export default async function ReturnsPage({ searchParams }: {
     store.listTeamReturns(), store.listProfiles(), store.listRequestStates(), store.listFilings(), store.listAuthorizations(),
   ]);
   const people = new Map(profiles.map((person) => [person.id, person]));
+  const photos = await clerkPhotosByEmail(profiles.map((person) => person.email));
   const teammates = profiles.filter((person) => isActiveStaff(person));
   const nameOf = (id: string | null | undefined) => {
     if (!id) return "";
@@ -294,7 +295,8 @@ export default async function ReturnsPage({ searchParams }: {
                   const filedAs = sameParty(item.entity, clientName) ? null : item.entity;
                   const owner = nameOf(item.owner) || "Unassigned";
                   const overdue = stage !== "canceled" && Boolean(item.due && item.due < today);
-                  const photo = avatarUrl(item.profileId, people.get(item.profileId)?.avatarPath);
+                  const person = people.get(item.profileId);
+                  const photo = shownAvatar(item.profileId, person?.avatarPath, person?.email, photos);
                   return (
                     <li key={item.id} className="border-b py-3 last:border-b-0">
                       <div className="grid items-center gap-3 lg:grid-cols-[minmax(0,1.2fr)_8.5rem_minmax(0,1.4fr)_8rem_8rem_auto]">
