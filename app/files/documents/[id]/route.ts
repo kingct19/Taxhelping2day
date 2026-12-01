@@ -11,10 +11,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   }
   const preview = new URL(request.url).searchParams.get("preview") === "1";
   const filename = file.record.filename.replaceAll('"', "");
+  const pdf = filename.toLowerCase().endsWith(".pdf");
   return new NextResponse(new Uint8Array(file.bytes), {
     headers: {
-      "Content-Type": file.record.contentType,
+      "Content-Type": pdf ? "application/pdf" : file.record.contentType,
+      "Content-Length": String(file.bytes.length),
       "Content-Disposition": `${preview ? "inline" : "attachment"}; filename="${filename}"`,
+      "Cache-Control": "private, no-store",
     },
   });
 }

@@ -1,6 +1,8 @@
 import { isOrganizerItem, type LetterPhase } from "@/lib/engagement";
 import { clientOwes, type RequestThread } from "@/lib/request-thread";
-import type { Stage } from "@/lib/return-workflow";
+import { returnDeliveryMessage } from "@/lib/return-delivery";
+import type { Readiness } from "@/lib/return-readiness";
+import { stageIndex, type Stage } from "@/lib/return-workflow";
 import { documentRequests, documentsForId, documentsForIds, type CatalogLists, type SeasonStage } from "@/lib/season";
 import type { IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
@@ -20,7 +22,7 @@ import type {
 import { isTaxpayerType, taxFormFor, taxpayerTypeLabel } from "@/lib/types";
 import { signerLabel } from "@/lib/next-action";
 
-export const clientStages = ["getting_started", "upload_documents", "sign_agreement", "preparation", "review_sign", "completed"] as const;
+export const clientStages = ["getting_started", "sign_agreement", "upload_documents", "payment", "preparation", "review_sign", "completed"] as const;
 export type ClientStage = (typeof clientStages)[number];
 
 export const requirementStatuses = ["needed", "uploaded", "under_review", "accepted", "correction", "not_applicable"] as const;
@@ -33,6 +35,7 @@ export type ClientAction = {
   title: string;
   detail: string;
   href: string;
+  label: string;
 };
 
 export type RequirementCardModel = {
@@ -56,10 +59,12 @@ export function clientStageLabel(stage: ClientStage): string {
   switch (stage) {
     case "getting_started":
       return "Getting started";
+    case "sign_agreement":
+      return "Intake forms";
     case "upload_documents":
       return "Upload documents";
-    case "sign_agreement":
-      return "Sign agreement";
+    case "payment":
+      return "Payment";
     case "preparation":
       return "Tax preparation";
     case "review_sign":
@@ -73,18 +78,22 @@ export function clientStageLabel(stage: ClientStage): string {
   }
 }
 
-export function clientStageDetail(stage: ClientStage): string {
+export function clientStageDetail(stage: ClientStage, signed = false): string {
   switch (stage) {
     case "getting_started":
       return "This return is opening. Your name, address, and taxpayer ID need to be on file before the firm can prepare it.";
-    case "upload_documents":
-      return "This return is waiting on files. Send what you have, or tell the firm when you do not have one.";
     case "sign_agreement":
-      return "The records for this return are in. Sign the engagement letter before preparation starts.";
+      return "Complete the intake forms before you upload documents. Sign the engagement letter when the firm sends it.";
+    case "upload_documents":
+      return "The intake forms are in. Send the records for this return, or tell the firm when you do not have one.";
+    case "payment":
+      return "The invoice is in QuickBooks. This portal does not charge a card.";
     case "preparation":
       return "The firm is preparing this return. You will hear from them if they need anything else.";
     case "review_sign":
-      return "This return is ready for you to review. Signing Form 8879 lets the firm e-file it. A signature here is not the IRS receipt.";
+      return signed
+        ? "You approved this return. The firm can e-file this version. That signature is not the IRS receipt."
+        : "Open the finished return, review it, and sign it in the portal. A signature here lets the firm e-file it. It is not the IRS receipt.";
     case "completed":
       return "This return is filed. The firm keeps the record, and a new year is a separate return.";
     default: {
@@ -92,6 +101,15 @@ export function clientStageDetail(stage: ClientStage): string {
       return exhaustive;
     }
   }
+}
+
+export function returnVersionSigned(
+  authorizations: { returnId: string; returnVersion: number; status: "needed" | "signed" }[],
+  returnId: string,
+  returnVersion: number,
+) {
+  const current = authorizations.filter((item) => item.returnId === returnId && item.returnVersion === returnVersion);
+  return current.length > 0 && current.every((item) => item.status === "signed");
 }
 
 export function deriveClientStage(input: {
@@ -110,6 +128,77 @@ export function deriveClientStage(input: {
   if (input.season === "letter") return "sign_agreement";
   if (input.season === "documents") return "upload_documents";
   return "getting_started";
+}
+
+export type ClientStepReadiness = {
+  id: ClientStage;
+  readiness: Readiness;
+};
+
+function reached(stage: Stage | null, target: Stage): boolean {
+  if (!stage || stage === "canceled") return false;
+  const index = stageIndex(stage);
+  const goal = stageIndex(target);
+  return index >= 0 && goal >= 0 && index >= goal;
+}
+
+function paymentReadiness(status: Invoice["status"] | null, due: boolean): Readiness {
+  switch (status) {
+    case "paid":
+    case "waived":
+      return "complete";
+    case "sent":
+      return "in_progress";
+    case "draft":
+      return "needs_attention";
+    case null:
+      return due ? "needs_attention" : "not_started";
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+export type ClientProgress = { steps: ClientStepReadiness[]; focus: ClientStage };
+
+export function clientProgress(input: {
+  returnStage: Stage | null;
+  filings: FilingRecord[];
+  season: SeasonStage | null;
+  invoiceStatus: Invoice["status"] | null;
+  signed?: boolean;
+}): ClientProgress {
+  const season = input.season;
+  const stage = input.returnStage;
+  const started = season === "letter" || season === "documents" || season === "ready" || reached(stage, "documents");
+  const intakeDone = season === "documents" || season === "ready" || reached(stage, "preparation");
+  const docsDone = season === "ready" || reached(stage, "preparation");
+  const reviewOpen = input.filings.some((filing) => reviewFiling.has(filing.status));
+  const rejected = input.filings.some((filing) => filing.status === "rejected" || filing.status === "changes");
+  const allAccepted = input.filings.length > 0 && input.filings.every((filing) => filing.status === "accepted");
+  const filed = ((stage === "delivery" || stage === "renewal") && !reviewOpen) || (allAccepted && !reviewOpen);
+  const approved = input.signed === true && !rejected;
+  const waitingOnSignature = !filed && !approved && (rejected || stage === "review" || reached(stage, "approval") || reviewOpen);
+  const steps: ClientStepReadiness[] = [
+    { id: "getting_started", readiness: started ? "complete" : season === "profile" || season === "scope" || stage === "lead" || stage === "onboarding" ? "in_progress" : "not_started" },
+    { id: "sign_agreement", readiness: intakeDone ? "complete" : season === "letter" ? "in_progress" : "not_started" },
+    { id: "upload_documents", readiness: docsDone ? "complete" : season === "documents" ? "in_progress" : "not_started" },
+    { id: "payment", readiness: paymentReadiness(input.invoiceStatus, intakeDone) },
+    { id: "preparation", readiness: reached(stage, "review") || filed ? "complete" : stage === "preparation" ? "in_progress" : "not_started" },
+    { id: "review_sign", readiness: filed || approved ? "complete" : waitingOnSignature ? "needs_attention" : "not_started" },
+    { id: "completed", readiness: filed ? "complete" : "not_started" },
+  ];
+  const focus: ClientStage = filed
+    ? "completed"
+    : waitingOnSignature
+      ? "review_sign"
+      : approved
+        ? "completed"
+        : stage === "preparation"
+          ? "preparation"
+          : steps.find((step) => step.readiness !== "complete" && step.id !== "completed")?.id ?? "getting_started";
+  return { steps, focus };
 }
 
 export function clientFirstName(name: string): string {
@@ -160,6 +249,7 @@ function letterOutstanding(letter: LetterSnapshot | null, signatures: SignatureR
         title: "Open your engagement letter",
         detail: "The firm sent it. Open it to review and sign. Preparation starts after you sign.",
         href: "/portal/signatures",
+        label: "Open",
       };
     case "opened":
       return {
@@ -167,6 +257,7 @@ function letterOutstanding(letter: LetterSnapshot | null, signatures: SignatureR
         title: "Finish signing your engagement letter",
         detail: "You opened it. Sign it so preparation can start.",
         href: "/portal/signatures",
+        label: "Open",
       };
     case "declined":
       return {
@@ -174,11 +265,24 @@ function letterOutstanding(letter: LetterSnapshot | null, signatures: SignatureR
         title: "The engagement letter was declined",
         detail: "Ask the firm to send a new copy.",
         href: "/portal/signatures",
+        label: "Open",
       };
     default: {
       const exhaustive: never = letter;
       return exhaustive;
     }
+  }
+}
+
+function payLink(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    if (url.hostname !== "connect.intuit.com" && !url.hostname.endsWith(".intuit.com")) return null;
+    return url.toString();
+  } catch {
+    return null;
   }
 }
 
@@ -211,8 +315,9 @@ export function returnHoldsUpload(season: SeasonStage, stage: Stage): boolean {
 
 export function returnClientStatus(season: SeasonStage, stage: Stage, filings: FilingRecord[]): string {
   if (stage === "canceled") return "Canceled";
+  if (season === "letter" && (stage === "lead" || stage === "onboarding" || stage === "documents")) return "Intake forms";
   if (returnHoldsUpload(season, stage)) return "Documents needed";
-  if ((season === "letter" || season === "ready") && (stage === "lead" || stage === "onboarding" || stage === "documents")) {
+  if (season === "ready" && (stage === "lead" || stage === "onboarding" || stage === "documents")) {
     return "Documents received";
   }
   return clientStageLabel(deriveClientStage({ returnStage: stage, filings, season }));
@@ -230,7 +335,9 @@ export function clientActions(input: {
     authorizations: EfileAuthorization[];
     filings: FilingRecord[];
     invoice: Invoice | null;
+    paymentUrl: string | null;
     returnVersion: number;
+    returnCopy: boolean;
   }[];
 }): ClientAction[] {
   const actions: ClientAction[] = [];
@@ -240,6 +347,7 @@ export function clientActions(input: {
       title: "Complete your personal information",
       detail: "Your name, address, and taxpayer ID are used on the engagement and any forms we prepare.",
       href: "/portal/profile",
+      label: "Open",
     });
   }
   const letter = letterOutstanding(input.letter, input.signatures);
@@ -255,33 +363,48 @@ export function clientActions(input: {
         title: replacement ? `${file.label} · Replace a document` : `${file.label} · ${name}`,
         detail: replacement ? thread.latest.body : "Upload the file, or tell us if you do not have it.",
         href: `/portal/documents?return=${file.id}#request-${thread.root.id}`,
+        label: "Open",
       });
     }
     const pending = file.authorizations.filter((item) => item.returnVersion === file.returnVersion && item.status === "needed");
-    if (pending.length > 0) {
+    if (file.returnCopy) {
+      actions.push({
+        id: `return-copy-${file.id}`,
+        title: `${file.label} · Review and sign your return`,
+        detail: returnDeliveryMessage,
+        href: `/portal/documents?return=${file.id}#finished-return`,
+        label: "Open",
+      });
+    } else if (pending.length > 0) {
       const who = pending.map((item) => signerLabel(item.signer).toLowerCase()).join(" and ");
       actions.push({
         id: `efile-${file.id}`,
         title: `${file.label} · Sign Form 8879`,
         detail: `Authorize e-file for version ${file.returnVersion} (${who}). This is separate from the engagement letter.`,
         href: "/portal/signatures",
+        label: "Open",
       });
     }
     const draft = file.filings.find((filing) => filing.status === "draft" || filing.status === "changes");
-    if (draft) {
+    if (draft && !file.returnCopy) {
       actions.push({
         id: `filing-${draft.id}`,
         title: draft.status === "changes" ? `${file.label} · Review the updated return` : `${file.label} · Review your draft return`,
         detail: draft.note || "Tell the firm what to change before you authorize e-file.",
         href: "/portal/messages",
+        label: "Open",
       });
     }
     if (file.invoice?.status === "sent") {
+      const paymentUrl = payLink(file.paymentUrl);
       actions.push({
         id: `invoice-${file.id}`,
         title: `${file.label} · Pay invoice`,
-        detail: "Payment instructions from the firm are on this page. The portal does not charge a card.",
-        href: "/portal#invoice",
+        detail: paymentUrl
+          ? "Pay in QuickBooks. This portal does not charge a card."
+          : "The firm emailed this invoice from QuickBooks. Pay from that email. This portal does not charge a card.",
+        href: paymentUrl ?? "/portal#invoice",
+        label: paymentUrl ? "Pay" : "Open",
       });
     }
   }
@@ -291,6 +414,7 @@ export function clientActions(input: {
       title: "Sign Form 2848",
       detail: "A drawn signature does not file this form with the IRS. The firm submits it separately.",
       href: "/portal/signatures#poa",
+      label: "Open",
     });
   }
   return actions;

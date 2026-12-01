@@ -21,30 +21,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { saveEngagementFacts, saveInvoiceRecord } from "@/lib/actions";
-import { formatDollars, returnFieldClass } from "@/lib/return-progress";
+import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
+import { saveEngagementFacts } from "@/lib/actions";
+import { returnFieldClass } from "@/lib/return-progress";
 import { serviceLabel, sourceLabel } from "@/lib/return-workflow";
-import { invoiceStatuses, leadSources, serviceLines, type InvoiceStatus, type LeadSource, type ServiceLine } from "@/lib/types";
+import { leadSources, serviceLines, type InvoiceStatus, type LeadSource, type ServiceLine } from "@/lib/types";
 
 type Person = { id: string; name: string };
 type FormAction = (data: FormData) => Promise<void>;
-
-function invoiceStatusLabel(status: InvoiceStatus): string {
-  switch (status) {
-    case "draft":
-      return "Draft";
-    case "sent":
-      return "Sent";
-    case "paid":
-      return "Paid";
-    case "waived":
-      return "Waived";
-    default: {
-      const exhaustive: never = status;
-      return exhaustive;
-    }
-  }
-}
 
 export function ReturnActions({
   assignAction,
@@ -65,6 +49,9 @@ export function ReturnActions({
   source,
   services,
   invoice,
+  quickBooks = false,
+  quickBooksHref = null,
+  canSendInvoice = false,
 }: {
   assignAction: FormAction;
   advanceAction: FormAction | null;
@@ -84,12 +71,16 @@ export function ReturnActions({
   source: LeadSource;
   services: ServiceLine[];
   invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
+  quickBooks?: boolean;
+  quickBooksHref?: string | null;
+  canSendInvoice?: boolean;
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
   const [advanceOpen, setAdvanceOpen] = useState(false);
   const [backOpen, setBackOpen] = useState(false);
   const [yearOpen, setYearOpen] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   return (
     <>
@@ -100,6 +91,7 @@ export function ReturnActions({
         <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuGroup>
             <DropdownMenuItem onClick={() => setAssignOpen(true)}>Assign return</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setInvoiceOpen(true)}>Invoice</DropdownMenuItem>
             <DropdownMenuItem onClick={() => setBillingOpen(true)}>Billing and services</DropdownMenuItem>
             {advanceAction && advanceLabel ? (
               <DropdownMenuItem onClick={() => setAdvanceOpen(true)}>{advanceLabel}</DropdownMenuItem>
@@ -200,7 +192,7 @@ export function ReturnActions({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Billing and services</DialogTitle>
-            <DialogDescription>The fee has to be sent, paid, or waived before the return can be filed.</DialogDescription>
+            <DialogDescription>How this client arrived, and which services this return includes.</DialogDescription>
           </DialogHeader>
           <form action={saveEngagementFacts.bind(null, returnId, revision)} className="grid gap-2 text-sm">
             <label className="grid gap-1">
@@ -222,29 +214,19 @@ export function ReturnActions({
             </fieldset>
             <Button type="submit" variant="outline" size="sm" className="w-fit">Save services</Button>
           </form>
-          <form action={saveInvoiceRecord.bind(null, profileId, returnId)} className="grid gap-2 border-t pt-3 text-sm">
-            <label className="grid gap-1">
-              Fee
-              <Input name="amount" inputMode="decimal" defaultValue={invoice ? formatDollars(invoice.amountCents) : ""} placeholder="0.00" required />
-            </label>
-            <label className="grid gap-1">
-              Invoice status
-              <select className={returnFieldClass} name="status" defaultValue={invoice?.status ?? "draft"}>
-                {invoiceStatuses.map((status) => (
-                  <option key={status} value={status}>{invoiceStatusLabel(status)}</option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-1">
-              Payment instructions
-              <Textarea name="instructions" maxLength={1000} defaultValue={invoice?.instructions ?? ""} placeholder="How the client should pay." rows={2} />
-            </label>
-            <DialogFooter>
-              <Button type="submit" variant="outline" size="sm">Save invoice</Button>
-            </DialogFooter>
-          </form>
         </DialogContent>
       </Dialog>
+
+      <InvoiceDialog
+        open={invoiceOpen}
+        onOpenChange={setInvoiceOpen}
+        profileId={profileId}
+        returnId={returnId}
+        invoice={invoice}
+        quickBooks={quickBooks}
+        quickBooksHref={quickBooksHref}
+        canSendInvoice={canSendInvoice}
+      />
 
       {openYearAction ? (
         <Dialog open={yearOpen} onOpenChange={setYearOpen}>

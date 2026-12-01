@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ReturnDocuments } from "@/components/portal/return-documents";
+import { clientProgress } from "@/lib/client-home";
 import type { ReturnWorker } from "@/components/portal/return-worker";
 
 const worker: ReturnWorker = {
@@ -28,6 +29,7 @@ describe("ReturnDocuments", () => {
         defaultTab="need"
         heading="2024 · Individual · Form 1040"
         stage="upload_documents"
+        progress={clientProgress({ returnStage: "documents", filings: [], season: "documents", invoiceStatus: null })}
         summary="2 files still need to be sent."
         worker={worker}
         cancel={null}
@@ -50,6 +52,7 @@ describe("ReturnDocuments", () => {
         heading="2024 · Individual · Form 1040"
         canceled
         stage="getting_started"
+        progress={clientProgress({ returnStage: "canceled", filings: [], season: null, invoiceStatus: null })}
         summary=""
         worker={worker}
         cancel={null}

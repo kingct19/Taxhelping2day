@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PlusIcon, type LucideIcon } from "lucide-react";
-import { DeskAccount } from "@/components/desk-account";
+import { DeskAccount, type DeskAccountInfo } from "@/components/desk-account";
 import { DeskSearch, type DeskSearchItem } from "@/components/desk/desk-search";
 import { ThemeToggle } from "@/components/desk/theme-toggle";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -24,13 +24,13 @@ export function DeskNotch({
   destinations,
   actions,
   search,
-  avatarUrl = null,
+  account,
 }: {
   label: string;
   destinations: NotchDestination[];
   actions: NotchAction[];
   search: DeskSearchItem[];
-  avatarUrl?: string | null;
+  account: DeskAccountInfo;
 }) {
   const pathname = usePathname();
   const [openPath, setOpenPath] = useState<string | null>(null);
@@ -107,7 +107,7 @@ export function DeskNotch({
                 <DeskSearch items={search} />
                 <ThemeToggle />
                 <span className="ml-auto">
-                  <DeskAccount avatarUrl={avatarUrl} />
+                  <DeskAccount account={account} side="top" />
                 </span>
               </div>
             </nav>

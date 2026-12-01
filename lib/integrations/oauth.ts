@@ -1,0 +1,111 @@
+import { createHash, randomBytes } from "crypto";
+import { getIntegrations, isProvider, type Provider, type StoredConnection } from "@/lib/integrations/repository";
+
+const labels: Record<Provider, string> = {
+  google: "Google Drive",
+  monday: "Monday.com",
+  quickbooks: "QuickBooks",
+};
+
+export function providerLabel(provider: Provider): string {
+  return labels[provider];
+}
+
+export function appConfigured(provider: Provider): boolean {
+  switch (provider) {
+    case "google":
+      return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+    case "monday":
+      return Boolean(process.env.MONDAY_CLIENT_ID && process.env.MONDAY_CLIENT_SECRET);
+    case "quickbooks":
+      return Boolean(process.env.INTUIT_CLIENT_ID && process.env.INTUIT_CLIENT_SECRET);
+    default: {
+      const exhaustive: never = provider;
+      return exhaustive;
+    }
+  }
+}
+
+export function redirectUri(origin: string, provider: Provider): string {
+  const configured = provider === "google"
+    ? process.env.GOOGLE_REDIRECT_URI
+    : provider === "monday"
+      ? process.env.MONDAY_REDIRECT_URI
+      : process.env.INTUIT_REDIRECT_URI;
+  if (configured) return configured;
+  return `${origin}/api/integrations/${provider}/callback`;
+}
+
+export function requireProvider(value: string): Provider {
+  if (!isProvider(value)) throw new Error("Unknown integration.");
+  return value;
+}
+
+export async function saveOauthState(provider: Provider, payload = ""): Promise<string> {
+  const state = randomBytes(16).toString("hex");
+  await getIntegrations().putState(state, provider, payload);
+  return state;
+}
+
+export async function readOauthState(state: string, provider: Provider): Promise<string> {
+  const saved = await getIntegrations().takeState(state);
+  if (!saved || saved.provider !== provider) throw new Error("The sign-in expired. Connect again.");
+  return saved.payload;
+}
+
+export function codeChallenge(verifier: string): string {
+  return createHash("sha256").update(verifier).digest("base64url");
+}
+
+export function codeVerifier(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export function expiresAt(seconds: number): string {
+  return new Date(Date.now() + seconds * 1000).toISOString();
+}
+
+export async function currentAccess(
+  provider: Provider,
+  refresh: (refreshToken: string) => Promise<{ access: string; refresh: string; expiresAt: string }>,
+): Promise<StoredConnection & { access: string }> {
+  const repo = getIntegrations();
+  const connection = await repo.readConnection(provider);
+  if (!connection?.token && !connection?.refresh) throw new Error(`${providerLabel(provider)} is not connected.`);
+  if (connection.token && (!connection.expiresAt || Date.parse(connection.expiresAt) > Date.now() + 60_000)) {
+    return { ...connection, access: connection.token };
+  }
+  if (!connection.refresh) throw new Error(`Reconnect ${providerLabel(provider)}.`);
+  const next = await refresh(connection.refresh);
+  const saved: StoredConnection = {
+    ...connection,
+    token: next.access,
+    refresh: next.refresh,
+    expiresAt: next.expiresAt,
+    updatedAt: new Date().toISOString(),
+  };
+  await repo.writeConnection(saved);
+  return { ...saved, access: next.access };
+}
+
+export async function writeConnection(row: StoredConnection): Promise<void> {
+  await getIntegrations().writeConnection(row);
+}
+
+type TokenBody = {
+  access_token?: unknown;
+  refresh_token?: unknown;
+  expires_in?: unknown;
+  error?: unknown;
+  error_description?: unknown;
+};
+
+export function tokenPair(body: TokenBody, previousRefresh: string | null): { access: string; refresh: string; expiresAt: string } {
+  if (typeof body.access_token !== "string" || !body.access_token) {
+    const detail = typeof body.error_description === "string" ? body.error_description : "The sign-in did not return a token.";
+    throw new Error(detail);
+  }
+  const refresh = typeof body.refresh_token === "string" && body.refresh_token ? body.refresh_token : previousRefresh ?? "";
+  const seconds = typeof body.expires_in === "number" ? body.expires_in : 3600;
+  return { access: body.access_token, refresh, expiresAt: expiresAt(seconds) };
+}

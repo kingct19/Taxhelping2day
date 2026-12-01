@@ -15,6 +15,7 @@ import {
   SparklesIcon,
   UserRoundIcon,
 } from "lucide-react";
+import type { DeskAccountInfo } from "@/components/desk-account";
 import { DeskRail, type DeskItem } from "@/components/desk-rail";
 import type { DeskSearchItem } from "@/components/desk/desk-search";
 import { DeskNotch, type NotchAction, type NotchDestination } from "@/components/portal-mobile-nav";
@@ -71,7 +72,7 @@ function notchDestinations(items: DeskItem[]): NotchDestination[] {
   return items.map((item) => ({ href: item.href, label: item.label, icon: item.icon, badge: item.badge }));
 }
 
-export function DeskShell({ side, unread = 0, avatarUrl = null, children }: { side: "staff" | "client"; unread?: number; avatarUrl?: string | null; children: React.ReactNode }) {
+export function DeskShell({ side, unread = 0, account, children }: { side: "staff" | "client"; unread?: number; account: DeskAccountInfo; children: React.ReactNode }) {
   const pathname = usePathname();
   const portal = side === "client";
   const items = side === "staff" ? staffItems : clientItems.map((item) => (item.href === "/portal/messages" && unread > 0 ? { ...item, badge: unread } : item));
@@ -81,13 +82,13 @@ export function DeskShell({ side, unread = 0, avatarUrl = null, children }: { si
 
   return (
     <div className="desk flex h-dvh overflow-hidden bg-background">
-      <DeskRail items={items} homeHref={homeHref} search={search} avatarUrl={avatarUrl} className="max-md:hidden" />
+      <DeskRail items={items} homeHref={homeHref} search={search} account={account} className="max-md:hidden" />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div key={pathname} className="page-fade-in flex min-h-0 min-w-0 flex-1 flex-col">
           {children}
         </div>
       </div>
-      <DeskNotch label={portal ? "Portal" : "Desk"} destinations={notchDestinations(mobileItems)} actions={portal ? portalActions : staffActions} search={search} avatarUrl={avatarUrl} />
+      <DeskNotch label={portal ? "Portal" : "Desk"} destinations={notchDestinations(mobileItems)} actions={portal ? portalActions : staffActions} search={search} account={account} />
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { DeskAccount } from "@/components/desk-account";
+import { DeskAccount, type DeskAccountInfo } from "@/components/desk-account";
 import type { LucideIcon } from "lucide-react";
 import { DeskSearch, type DeskSearchItem } from "@/components/desk/desk-search";
 import { ThemeToggle } from "@/components/desk/theme-toggle";
@@ -47,7 +47,7 @@ export function DeskRail({
   items,
   homeHref,
   search,
-  avatarUrl = null,
+  account,
   inset = false,
   labeled = false,
   className,
@@ -55,7 +55,7 @@ export function DeskRail({
   items: DeskItem[];
   homeHref: string;
   search: DeskSearchItem[];
-  avatarUrl?: string | null;
+  account: DeskAccountInfo;
   inset?: boolean;
   labeled?: boolean;
   className?: string;
@@ -111,7 +111,7 @@ export function DeskRail({
           <DeskSearch items={search} />
           <ThemeToggle />
           <span className={labeled ? "ml-auto" : undefined}>
-            <DeskAccount avatarUrl={avatarUrl} />
+            <DeskAccount account={account} />
           </span>
         </div>
       </aside>

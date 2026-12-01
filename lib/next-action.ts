@@ -248,7 +248,7 @@ function stageFallback(stage: Stage, name: string): string {
     case "onboarding":
       return `Confirm the filing type for ${name}`;
     case "documents":
-      return `Review ${name}'s documents, then send the engagement letter`;
+      return `Finish intake and documents for ${name}`;
     case "preparation":
       return `Prepare ${name}'s return`;
     case "review":
@@ -304,8 +304,8 @@ export function clientNext(input: {
   const needed = pending.find((item) => item.signer === "taxpayer") ?? pending.find((item) => item.signer === "spouse");
   if (needed) {
     return {
-      headline: needed.signer === "spouse" ? "Your spouse still needs to authorize e-file" : "Sign Form 8879",
-      detail: `This is for return version ${input.returnVersion}. It is separate from the engagement letter and Form 2848.`,
+      headline: needed.signer === "spouse" ? "Your spouse still needs to sign the return" : "Sign the return",
+      detail: `This is for return version ${input.returnVersion}. Review the finished return, then sign it. This is separate from the engagement letter and Form 2848.`,
       action: "Authorize this version",
       href: "/portal/efile",
       urgency: 3,
@@ -361,7 +361,7 @@ export function clientNext(input: {
   if (input.stage === "approval") {
     return {
       headline: "Your return is ready for review",
-      detail: "Read the draft when we send it, then sign Form 8879.",
+      detail: "Open the finished return, review it, and sign it in the portal.",
       action: null,
       href: null,
       urgency: 7,

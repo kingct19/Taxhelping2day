@@ -1,5 +1,6 @@
-import { attestEfile, recordManualEfile, requestSignatures, reviseReturn } from "@/lib/actions";
+import { recordManualEfile, requestSignatures, reviseReturn } from "@/lib/actions";
 import { signerLabel } from "@/lib/next-action";
+import { ReturnSignForm } from "@/components/portal/return-sign-form";
 import type { EfileAuthorization } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ function authorizationCopy(mode: "staff" | "client") {
     case "staff":
       return "This lets the firm e-file this version. It is separate from the engagement letter. If the numbers change, ask again.";
     case "client":
-      return "This authorizes e-file for this version of the return. It is not the engagement letter and it is not Form 2848. A typed name is a record for the firm. A paper signature can be recorded if identity proof fails.";
+      return "Review the finished return, then sign here so the firm can e-file this version. Draw your signature, or type your name. This is separate from the engagement letter.";
     default: {
       const exhaustive: never = mode;
       return exhaustive;
@@ -24,18 +25,40 @@ export function EfilePanel({
   returnVersion,
   authorizations,
   mode,
+  embedded = false,
+  signerNames,
 }: {
   profileId: string;
   returnId: string;
   returnVersion: number;
   authorizations: EfileAuthorization[];
   mode: "staff" | "client";
+  embedded?: boolean;
+  signerNames?: { taxpayer: string; spouse: string };
 }) {
   const rows = authorizations.filter((item) => item.returnId === returnId && item.returnVersion === returnVersion);
+  if (embedded) {
+    return (
+      <div className="grid gap-3">
+        {mode === "client" && rows.filter((row) => row.status === "needed").map((row) => (
+          <ReturnSignForm
+            key={row.signer}
+            returnId={returnId}
+            signer={row.signer}
+            returnVersion={returnVersion}
+            defaultName={row.signer === "spouse" ? signerNames?.spouse ?? "" : signerNames?.taxpayer ?? ""}
+          />
+        ))}
+        {rows.some((row) => row.status === "signed") && !rows.some((row) => row.status === "needed") ? (
+          <p className="text-sm text-muted-foreground">Approved. The firm can e-file this version.</p>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <section className="grid gap-3 rounded-md border p-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-medium">Form 8879</h2>
+        <h2 className="text-sm font-medium">{mode === "staff" ? "Form 8879" : "Sign the return"}</h2>
         <Badge variant="neutral">Version {returnVersion}</Badge>
       </div>
       <p className="text-sm text-muted-foreground">
@@ -72,15 +95,13 @@ export function EfilePanel({
         </form>
       ))}
       {mode === "client" && rows.filter((row) => row.status === "needed").map((row) => (
-        <form key={row.signer} action={attestEfile.bind(null, returnId)} className="grid gap-2">
-          <input type="hidden" name="signer" value={row.signer} />
-          <Input name="name" required aria-label={`${signerLabel(row.signer)} name`} placeholder={row.signer === "spouse" ? "Spouse name, as it appears on the return" : "Your name, as it appears on the return"} />
-          <label className="flex items-start gap-2 text-sm">
-            <input className="mt-1" type="checkbox" name="confirm" value="yes" required />
-            I authorize the firm to e-file version {returnVersion} of this return.
-          </label>
-          <Button className="w-fit" type="submit">Record {signerLabel(row.signer).toLowerCase()} authorization</Button>
-        </form>
+        <ReturnSignForm
+          key={row.signer}
+          returnId={returnId}
+          signer={row.signer}
+          returnVersion={returnVersion}
+          defaultName={row.signer === "spouse" ? signerNames?.spouse ?? "" : signerNames?.taxpayer ?? ""}
+        />
       ))}
     </section>
   );

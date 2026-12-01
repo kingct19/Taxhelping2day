@@ -1,5 +1,7 @@
 import { cookies } from "next/headers";
 import { CancelReturnButton } from "@/components/portal/cancel-return-button";
+import { FinishedReturn } from "@/components/portal/finished-return";
+import { PaymentDue } from "@/components/portal/payment-due";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
 import { FileReturnDialog } from "@/components/portal/file-return-dialog";
 import { RequirementCards } from "@/components/portal/requirement-cards";
@@ -8,12 +10,15 @@ import { ReturnList } from "@/components/portal/return-list";
 import { requireProfile } from "@/lib/auth";
 import { refreshProfileLetters } from "@/lib/docuseal";
 import { currentFilingYear } from "@/lib/automations";
-import { deriveClientStage, documentsForReturn, requirementCards, returnTypeName } from "@/lib/client-home";
+import { clientProgress, deriveClientStage, documentsForReturn, requirementCards, returnTypeName, returnVersionSigned } from "@/lib/client-home";
 import { clerkPhotosByEmail } from "@/lib/clerk-photos";
 import { documentBucket, returnBucket, returnSummary, workerFor } from "@/lib/portal-documents";
 import { requestThreads } from "@/lib/request-thread";
 import { clientMayCancel } from "@/lib/return-workflow";
 import { seasonFor } from "@/lib/season";
+import { invoicePaymentUrls } from "@/lib/integrations/sync";
+import { deliveredReturn } from "@/lib/return-delivery";
+import { formatDollars } from "@/lib/return-progress";
 import { getStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -24,13 +29,15 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const profile = await requireProfile("client");
   await refreshProfileLetters(profile.id);
   const store = getStore();
-  const [documents, messages, returns, catalog, signatures, taxFilings] = await Promise.all([
+  const [documents, messages, returns, catalog, signatures, taxFilings, invoices, authorizations] = await Promise.all([
     store.listDocuments(profile.id),
     store.listMessages(profile.id),
     store.listTeamReturns(),
     store.getFilingCatalog(),
     store.listSignatures(profile.id),
     store.listFilings(),
+    store.listInvoices(),
+    store.listAuthorizations(),
   ]);
   const own = returns
     .filter((item) => item.profileId === profile.id && !item.archivedAt)
@@ -82,6 +89,14 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         filings: taxFilings.filter((filing) => filing.returnId === item.id),
         season,
       });
+      const signed = returnVersionSigned(authorizations, item.id, item.returnVersion);
+      const progress = clientProgress({
+        returnStage: item.stage,
+        filings: taxFilings.filter((filing) => filing.returnId === item.id),
+        season,
+        invoiceStatus: invoices.find((invoice) => invoice.returnId === item.id)?.status ?? null,
+        signed,
+      });
       const worker = workerFor(item.owner, owners);
       return {
         id: item.id,
@@ -90,8 +105,11 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         form: name.form,
         bucket,
         stage,
+        progress,
         canceled: item.stage === "canceled",
         canCancel: clientMayCancel(item.stage),
+        returnVersion: item.returnVersion,
+        signed,
         worker: { ...worker, imageUrl: photos.get(worker.email.toLowerCase()) ?? null },
         need: cards.filter((card) => documentBucket(card.status) === "need"),
         review: cards.filter((card) => documentBucket(card.status) === "review"),
@@ -102,6 +120,29 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   });
   const filings = sections.flatMap((section) => section.returns);
   const selected = filings.find((item) => item.id === requested) ?? filings.find((item) => item.id === savedReturn) ?? filings.find((item) => item.bucket === "need") ?? filings[0] ?? null;
+  const sentInvoice = selected ? invoices.find((invoice) => invoice.returnId === selected.id && invoice.status === "sent") ?? null : null;
+  const paymentUrl = sentInvoice ? (await invoicePaymentUrls([sentInvoice.returnId])).get(sentInvoice.returnId) ?? null : null;
+  const delivery = selected ? deliveredReturn(messages, selected.id) : null;
+  const deliveryFile = delivery?.documentId ? documents.find((document) => document.id === delivery.documentId) ?? null : null;
+  const finished = selected?.stage === "review_sign" ? (
+    <FinishedReturn
+      filename={deliveryFile?.filename ?? null}
+      fileId={deliveryFile?.id ?? null}
+      profileId={profile.id}
+      returnId={selected.id}
+      returnVersion={selected.returnVersion}
+      authorizations={authorizations}
+      signerNames={{ taxpayer: profile.name, spouse: profile.spouseName }}
+    />
+  ) : null;
+  const payment = sentInvoice ? (
+    <PaymentDue
+      amount={`$${formatDollars(sentInvoice.amountCents)}`}
+      title={selected?.title ?? "Invoice"}
+      detail={sentInvoice.instructions || (paymentUrl ? "Pay in QuickBooks. This portal does not charge a card." : "The firm emailed this invoice from QuickBooks. Pay from that email. This portal does not charge a card.")}
+      href={paymentUrl}
+    />
+  ) : null;
   const needCount = selected?.need.length ?? 0;
   const reviewCount = selected?.review.length ?? 0;
   const completeCount = selected?.complete.length ?? 0;
@@ -132,6 +173,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
               need: item.need.length,
               review: item.review.length,
               complete: item.complete.length,
+              paymentDue: invoices.some((invoice) => invoice.returnId === item.id && invoice.status === "sent"),
               worker: item.worker,
             }))}
           />
@@ -141,9 +183,13 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             heading={selected.heading}
             canceled={selected.canceled}
             stage={selected.stage}
+            signed={selected.signed}
+            progress={selected.progress}
             summary={returnSummary(needCount, reviewCount, completeCount)}
             worker={selected.worker}
             cancel={selected.canCancel ? <CancelReturnButton returnId={selected.id} label={selected.heading} /> : null}
+            payment={payment}
+            finished={finished}
             counts={{ need: needCount, review: reviewCount, complete: completeCount }}
             panels={{
               need: needCount === 0 ? (

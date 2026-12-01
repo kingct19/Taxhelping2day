@@ -8,6 +8,7 @@ import { stageTone } from "@/lib/status-tone";
 import type { Invoice, LeadSource, ServiceLine } from "@/lib/types";
 
 type Person = { id: string; name: string };
+type Face = { name: string; avatar: string | null };
 type FormAction = (data: FormData) => Promise<void>;
 
 function initials(name: string) {
@@ -18,6 +19,19 @@ function initials(name: string) {
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
   return letters || "?";
+}
+
+function PersonFace({ person }: { person: Face }) {
+  if (person.name === "Unassigned") return person.name;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Avatar size="sm">
+        {person.avatar ? <AvatarImage src={person.avatar} alt="" /> : null}
+        <AvatarFallback>{initials(person.name)}</AvatarFallback>
+      </Avatar>
+      {person.name}
+    </span>
+  );
 }
 
 function waitingLabel(waiting: Exclude<WaitingOn, null>): string {
@@ -61,13 +75,16 @@ export function ReturnHeader({
   source,
   services,
   invoice,
+  quickBooks = false,
+  quickBooksHref = null,
+  canSendInvoice = false,
 }: {
   clientName: string;
   avatar?: string | null;
   yearLabel: string;
   email: string;
-  preparer: string;
-  reviewer: string;
+  preparer: Face;
+  reviewer: Face;
   due: string | null;
   stage: Stage;
   waitingOn: WaitingOn;
@@ -89,6 +106,9 @@ export function ReturnHeader({
   source: LeadSource;
   services: ServiceLine[];
   invoice: Invoice | null;
+  quickBooks?: boolean;
+  quickBooksHref?: string | null;
+  canSendInvoice?: boolean;
 }) {
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -103,16 +123,16 @@ export function ReturnHeader({
             {yearLabel}
             {email ? ` · ${email}` : ""}
           </p>
-          <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <div className="flex gap-1.5">
+          <dl className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm leading-none">
+            <div className="flex h-6 items-center gap-1.5">
               <dt className="text-muted-foreground">Preparer</dt>
-              <dd>{preparer}</dd>
+              <dd className="flex items-center"><PersonFace person={preparer} /></dd>
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex h-6 items-center gap-1.5">
               <dt className="text-muted-foreground">Reviewer</dt>
-              <dd>{reviewer}</dd>
+              <dd className="flex items-center"><PersonFace person={reviewer} /></dd>
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex h-6 items-center gap-1.5">
               <dt className="text-muted-foreground">Due</dt>
               <dd>{due ? shortDate(due) : "No due date"}</dd>
             </div>
@@ -142,6 +162,9 @@ export function ReturnHeader({
           source={source}
           services={services}
           invoice={invoice}
+          quickBooks={quickBooks}
+          quickBooksHref={quickBooksHref}
+          canSendInvoice={canSendInvoice}
         />
       </div>
     </header>

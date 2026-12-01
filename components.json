@@ -25,6 +25,8 @@
     "@evilcharts": "https://evilcharts.com/r/{name}.json",
     "@dashboardblocks": "https://www.dashboardblocks.com/r/{style}/{name}.json",
     "@stealth": "https://www.stealth.pm/r/{name}.json",
-    "@stepper": "https://francozeta-stepper.vercel.app/{name}.json"
+    "@stepper": "https://francozeta-stepper.vercel.app/{name}.json",
+    "@logoforge": "https://logoforge.terravidhal.me/r/{name}.json",
+    "@reui": "https://reui.io/r/{style}/{name}.json"
   }
 }

@@ -1,0 +1,138 @@
+import { readGoogleConfig, readMondayConfig, readQuickBooksConfig } from "@/lib/integrations/config";
+import { listMondayBoards, listMondayColumns, type MondayBoard, type MondayColumn } from "@/lib/integrations/monday";
+import { appConfigured, providerLabel } from "@/lib/integrations/oauth";
+import { getIntegrations, type Provider } from "@/lib/integrations/repository";
+import { listServiceItems, quickBooksEnvironment, type QuickBooksItem } from "@/lib/integrations/quickbooks";
+import { mondayFields, type MondayField } from "@/lib/integrations/rules";
+
+export type IntegrationDesk = {
+  owner: boolean;
+  notice: string | null;
+  google: { configured: boolean; connected: boolean; label: string };
+  monday: {
+    configured: boolean;
+    connected: boolean;
+    label: string;
+    boardId: string;
+    boardName: string;
+    boards: MondayBoard[];
+    columns: MondayColumn[];
+    mapping: Partial<Record<MondayField, string>>;
+    error: string | null;
+  };
+  quickbooks: {
+    configured: boolean;
+    connected: boolean;
+    label: string;
+    environment: "sandbox" | "production";
+    itemId: string;
+    itemName: string;
+    items: QuickBooksItem[];
+    error: string | null;
+  };
+  failures: { provider: Provider; label: string; error: string }[];
+};
+
+function blankDesk(owner: boolean, notice: string): IntegrationDesk {
+  return {
+    owner,
+    notice,
+    google: { configured: appConfigured("google"), connected: false, label: "" },
+    monday: { configured: appConfigured("monday"), connected: false, label: "", boardId: "", boardName: "", boards: [], columns: [], mapping: {}, error: null },
+    quickbooks: { configured: appConfigured("quickbooks"), connected: false, label: "", environment: quickBooksEnvironment(), itemId: "", itemName: "", items: [], error: null },
+    failures: [],
+  };
+}
+
+export async function loadIntegrationDesk(owner: boolean, error: string | null): Promise<IntegrationDesk> {
+  let connections: Awaited<ReturnType<ReturnType<typeof getIntegrations>["listConnections"]>> = [];
+  try {
+    connections = await getIntegrations().listConnections();
+  } catch {
+    return blankDesk(owner, "The integrations tables are not available yet. Apply the latest database migration, then reload.");
+  }
+  const google = connections.find((row) => row.provider === "google");
+  const monday = connections.find((row) => row.provider === "monday");
+  const books = connections.find((row) => row.provider === "quickbooks");
+  const mondaySettings = readMondayConfig(monday?.config);
+  const bookSettings = readQuickBooksConfig(books?.config);
+  const googleSettings = readGoogleConfig(google?.config);
+  let boards: MondayBoard[] = [];
+  let columns: MondayColumn[] = [];
+  let mondayError: string | null = null;
+  if (monday?.token || monday?.refresh) {
+    try {
+      if (!mondaySettings.boardId) boards = await listMondayBoards();
+      else columns = await listMondayColumns(mondaySettings.boardId);
+    } catch (caught) {
+      mondayError = caught instanceof Error ? caught.message : "Monday could not be read.";
+    }
+  }
+  let items: QuickBooksItem[] = [];
+  let booksError: string | null = null;
+  if ((books?.token || books?.refresh) && bookSettings.realmId && !bookSettings.itemId) {
+    try {
+      items = await listServiceItems();
+    } catch (caught) {
+      booksError = caught instanceof Error ? caught.message : "QuickBooks could not be read.";
+    }
+  }
+  const pushes = await getIntegrations().listPushes();
+  return {
+    owner,
+    notice: noticeFor(error),
+    google: {
+      configured: appConfigured("google"),
+      connected: Boolean(google?.token || google?.refresh),
+      label: googleSettings.rootFolderName || google?.accountLabel || "",
+    },
+    monday: {
+      configured: appConfigured("monday"),
+      connected: Boolean(monday?.token || monday?.refresh),
+      label: monday?.accountLabel || "",
+      boardId: mondaySettings.boardId,
+      boardName: mondaySettings.boardName,
+      boards,
+      columns,
+      mapping: Object.fromEntries(mondayFields.flatMap((field) => {
+        const column = mondaySettings.columns[field];
+        return column ? [[field, column.id]] : [];
+      })),
+      error: mondayError,
+    },
+    quickbooks: {
+      configured: appConfigured("quickbooks"),
+      connected: Boolean(books?.token || books?.refresh),
+      label: books?.accountLabel || "",
+      environment: quickBooksEnvironment(),
+      itemId: bookSettings.itemId,
+      itemName: bookSettings.itemName,
+      items,
+      error: booksError,
+    },
+    failures: pushes.filter((push) => push.status === "failed").slice(0, 20).map((push) => ({
+      provider: push.provider,
+      label: providerLabel(push.provider),
+      error: push.error,
+    })),
+  };
+}
+
+function noticeFor(error: string | null): string | null {
+  switch (error) {
+    case null:
+      return null;
+    case "owner":
+      return "Only an owner can connect these accounts.";
+    case "denied":
+      return "The sign-in was cancelled.";
+    case "google":
+      return "Google Drive did not connect. Check the Google app credentials and try again.";
+    case "monday":
+      return "Monday did not connect. Check the Monday app credentials and try again.";
+    case "quickbooks":
+      return "QuickBooks did not connect. Check the Intuit app credentials and try again.";
+    default:
+      return "The connection could not be finished.";
+  }
+}

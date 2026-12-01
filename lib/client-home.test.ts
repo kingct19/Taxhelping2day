@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   clientActions,
+  clientProgress,
+  clientStageDetail,
   deriveClientStage,
   documentsForReturn,
   firmRequestedPoa,
@@ -122,11 +124,46 @@ describe("deriveClientStage", () => {
   });
 });
 
+describe("clientProgress", () => {
+  it("keeps a sent invoice in progress while later steps use the team statuses", () => {
+    const progress = clientProgress({
+      returnStage: "review",
+      filings: [],
+      season: "ready",
+      invoiceStatus: "sent",
+    });
+    expect(progress.focus).toBe("review_sign");
+    expect(progress.steps.map((step) => [step.id, step.readiness])).toEqual([
+      ["getting_started", "complete"],
+      ["sign_agreement", "complete"],
+      ["upload_documents", "complete"],
+      ["payment", "in_progress"],
+      ["preparation", "complete"],
+      ["review_sign", "needs_attention"],
+      ["completed", "not_started"],
+    ]);
+  });
+
+  it("marks review and sign complete once this version is signed", () => {
+    const progress = clientProgress({
+      returnStage: "approval",
+      filings: [],
+      season: "ready",
+      invoiceStatus: "sent",
+      signed: true,
+    });
+    expect(progress.focus).toBe("completed");
+    expect(progress.steps.find((step) => step.id === "review_sign")?.readiness).toBe("complete");
+    expect(progress.steps.find((step) => step.id === "completed")?.readiness).toBe("not_started");
+    expect(clientStageDetail("review_sign", true)).toMatch(/You approved this return/);
+  });
+});
+
 describe("returnClientStatus", () => {
   it("names canceled, document, and later stages", () => {
     expect(returnClientStatus("documents", "canceled", [])).toBe("Canceled");
     expect(returnClientStatus("documents", "documents", [])).toBe("Documents needed");
-    expect(returnClientStatus("letter", "documents", [])).toBe("Documents received");
+    expect(returnClientStatus("letter", "documents", [])).toBe("Intake forms");
     expect(returnClientStatus("ready", "lead", [])).toBe("Documents received");
     expect(returnClientStatus("ready", "preparation", [])).toBe("Tax preparation");
     expect(returnClientStatus("ready", "preparation", [filing("changes")])).toBe("Review & sign");
@@ -195,7 +232,9 @@ describe("clientActions", () => {
     authorizations: [] as EfileAuthorization[],
     filings: [] as FilingRecord[],
     invoice: null as Invoice | null,
+    paymentUrl: null as string | null,
     returnVersion: 2,
+    returnCopy: false,
   };
 
   it("asks for personal information when the profile is incomplete", () => {
@@ -267,7 +306,44 @@ describe("clientActions", () => {
     expect(actions[1]?.title).toBe("2024 Individual · Sign Form 8879");
     expect(actions[2]?.title).toBe("2024 Individual · Review your draft return");
     expect(actions[3]?.title).toBe("2024 Individual · Pay invoice");
+    expect(actions[3]?.label).toBe("Open");
+    const payable = clientActions({
+      profile: profile(),
+      signatures: [],
+      letter: null,
+      poaAsked: false,
+      files: [{ ...file, invoice, paymentUrl: "https://connect.intuit.com/portal/app/invoice" }],
+    });
+    expect(payable[0]).toMatchObject({ label: "Pay", href: "https://connect.intuit.com/portal/app/invoice" });
     expect(actions[4]?.title).toBe("Sign Form 2848");
+  });
+
+  it("sends the client to the finished return instead of a draft note", () => {
+    const actions = clientActions({
+      profile: profile(),
+      signatures: [],
+      letter: null,
+      poaAsked: false,
+      files: [
+        {
+          ...file,
+          returnCopy: true,
+          authorizations: [{
+            id: "auth-1",
+            returnId: "return-1",
+            signer: "taxpayer",
+            returnVersion: 2,
+            method: null,
+            status: "needed",
+            signedAt: null,
+            evidence: "",
+          }],
+          filings: [{ ...filing("draft"), note: "Check the wages." }],
+        },
+      ],
+    });
+    expect(actions.map((action) => action.title)).toEqual(["2024 Individual · Review and sign your return"]);
+    expect(actions[0]?.href).toBe("/portal/documents?return=return-1#finished-return");
   });
 });
 

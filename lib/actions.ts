@@ -7,7 +7,7 @@ import { advanceBlocker, sendBackBlocker } from "@/lib/engagement";
 import { seedOrganizer } from "@/lib/organizer";
 import { requestRoot, requestThreads } from "@/lib/request-thread";
 import { preparationBlockers, reviewBlockers } from "@/lib/return-readiness";
-import { preparationChecklist, reviewChecklist, type DeskIssue } from "@/lib/return-desk";
+import { preparationChecklist, reviewChecklist, type DeskIssue, type FederalDirection } from "@/lib/return-desk";
 import { randomUUID } from "crypto";
 import { Resend } from "resend";
 import { clerkClient } from "@clerk/nextjs/server";
@@ -21,6 +21,10 @@ import { isActiveStaff, isStaffRank, isStaffStatus, teammateUpdateError } from "
 import { buildSignedPdf } from "@/lib/pdf";
 import { formatBytes } from "@/lib/inbox-view";
 import { parseFilingCatalog, returnTaxpayerType } from "@/lib/filing-catalog";
+import { nextInvoiceStatus, parseDollars } from "@/lib/integrations/rules";
+import { quickBooksConnected, syncClient, syncDocument, syncInvoiceDraft, syncReturn, syncSignature } from "@/lib/integrations/sync";
+import { returnDeliveryMessage } from "@/lib/return-delivery";
+import { returnSignatureFilename } from "@/lib/return-signature";
 import { documentKinds, isConversationChannel, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRequestBlock, isTaskStatus, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type DocumentKind, type EfileSigner, type Profile, type RequestState, type TaxpayerType } from "@/lib/types";
 
 function isDocumentKind(value: string): value is DocumentKind {
@@ -29,6 +33,10 @@ function isDocumentKind(value: string): value is DocumentKind {
 
 function sameName(left: string, right: string): boolean {
   return left.trim().toLowerCase().replace(/\s+/g, " ") === right.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function isPng(bytes: Uint8Array) {
+  return bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
 }
 
 async function requireActiveStaff(id: string) {
@@ -150,6 +158,7 @@ export async function saveProfile(_state: ProfileSaveState, formData: FormData):
       kind: "event",
     });
     await openFilingTypes(profile.id, filingTypes, name);
+    await syncClient(profile.id);
   } catch {
     return { error: "We could not save your profile. Check the fields and try again." };
   }
@@ -158,8 +167,20 @@ export async function saveProfile(_state: ProfileSaveState, formData: FormData):
   redirect("/portal");
 }
 
+function revalidateAvatar(role: Profile["role"]) {
+  if (role === "client") {
+    revalidatePath("/portal", "layout");
+    revalidatePath("/portal/profile");
+    return;
+  }
+  revalidatePath("/settings", "layout");
+  revalidatePath("/returns", "layout");
+  revalidatePath("/inbox", "layout");
+  revalidatePath("/dashboard", "layout");
+}
+
 export async function saveAvatar(formData: FormData): Promise<{ error: string | null }> {
-  const profile = await requireProfile("client");
+  const profile = await requireProfile();
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a photo." };
   const store = getStore();
@@ -173,20 +194,18 @@ export async function saveAvatar(formData: FormData): Promise<{ error: string | 
     const message = error instanceof Error ? error.message : "Could not save the photo.";
     return { error: message };
   }
-  revalidatePath("/portal", "layout");
-  revalidatePath("/portal/profile");
+  revalidateAvatar(profile.role);
   return { error: null };
 }
 
 export async function removeAvatar(): Promise<{ error: string | null }> {
-  const profile = await requireProfile("client");
+  const profile = await requireProfile();
   try {
     await getStore().clearAvatar(profile.id);
   } catch {
     return { error: "Could not remove the photo." };
   }
-  revalidatePath("/portal", "layout");
-  revalidatePath("/portal/profile");
+  revalidateAvatar(profile.role);
   return { error: null };
 }
 
@@ -213,6 +232,7 @@ export async function uploadDocument(formData: FormData) {
     contentType: file.type || "application/octet-stream",
     bytes: Buffer.from(await file.arrayBuffer()),
   });
+  await syncDocument(document.id);
   if (current) {
     const root = await store.addMessage({
       profileId: profile.id,
@@ -283,13 +303,14 @@ export async function signDocument(formData: FormData) {
     ip: headerList.get("x-forwarded-for") ?? "local",
     userAgent: headerList.get("user-agent") ?? "unknown",
   });
-  await store.addSignature({
+  const signed = await store.addSignature({
     profileId: profile.id,
     kind,
     ip: headerList.get("x-forwarded-for") ?? "local",
     userAgent: headerList.get("user-agent") ?? "unknown",
     bytes: Buffer.from(bytes),
   });
+  await syncSignature(signed.id);
   await store.addMessage({
     profileId: profile.id,
     authorId: profile.id,
@@ -311,6 +332,7 @@ export async function inviteClient(formData: FormData) {
   }
   const store = getStore();
   const client = await store.createClient({ email, name });
+  await syncClient(client.id);
   await runInvited(client.id);
   await store.addMessage({
     profileId: client.id,
@@ -383,6 +405,25 @@ export async function updateTeammate(formData: FormData) {
   return { error: null };
 }
 
+export async function saveStaffName(_state: { error: string | null }, formData: FormData): Promise<{ error: string | null }> {
+  const actor = await requireProfile("staff");
+  const name = String(formData.get("name") ?? "").trim().replace(/\s+/g, " ");
+  if (!name) return { error: "Enter your name." };
+  if (name.length > 120) return { error: "Use a shorter name." };
+  const saved = await getStore().updateTeammate(actor.id, {
+    name,
+    staffRank: actor.staffRank,
+    staffStatus: actor.staffStatus,
+  });
+  if (!saved) return { error: "Your name could not be saved." };
+  revalidatePath("/settings/profile");
+  revalidatePath("/returns", "layout");
+  revalidatePath("/dashboard");
+  revalidatePath("/inbox");
+  revalidatePath("/tasks/table");
+  return { error: null };
+}
+
 export async function importClients(formData: FormData) {
   await requireProfile("staff");
   const csv = String(formData.get("csv") ?? "");
@@ -395,6 +436,7 @@ export async function importClients(formData: FormData) {
       continue;
     }
     const client = await store.createClient({ email, name: nameParts.join(",").trim() });
+    await syncClient(client.id);
     await sendClerkInvite(client.email, "client");
   }
   revalidatePath("/contacts");
@@ -421,6 +463,7 @@ export async function postMessage(formData: FormData) {
         contentType: file.type || "application/octet-stream",
         bytes: Buffer.from(await file.arrayBuffer()),
       });
+      await syncDocument(document.id);
       attachments.push({
         id: document.id,
         name: document.filename,
@@ -521,6 +564,7 @@ export async function sendConversationMessage(formData: FormData) {
       contentType: file.type || "application/octet-stream",
       bytes: Buffer.from(await file.arrayBuffer()),
     });
+    await syncDocument(document.id);
     attachments.push({
       id: document.id,
       name: document.filename,
@@ -610,18 +654,21 @@ async function openFilingTypes(profileId: string, filingTypes: string[], entity:
   const store = getStore();
   const catalog = await store.getFilingCatalog();
   const known = new Set(catalog.types.map((type) => type.id));
-  const owned = (await store.listTeamReturns()).filter((row) => row.profileId === profileId && !row.archivedAt);
-  const taxYear = owned.reduce((year, row) => Math.max(year, row.taxYear), new Date().getFullYear() - 1);
+  const owned = (await store.listTeamReturns()).filter((row) => row.profileId === profileId);
+  const active = owned.filter((row) => !row.archivedAt);
+  const taxYear = active.reduce((year, row) => Math.max(year, row.taxYear), new Date().getFullYear() - 1);
+  const matchesType = (row: { taxYear: number; filingTypeId?: string | null; taxpayerType: string }, filingTypeId: string) =>
+    row.taxYear === taxYear && (row.filingTypeId || row.taxpayerType) === filingTypeId;
   for (const filingTypeId of filingTypes) {
     if (!known.has(filingTypeId)) continue;
-    if (owned.some((row) => row.taxYear === taxYear && (row.filingTypeId || row.taxpayerType) === filingTypeId)) continue;
+    if (owned.some((row) => matchesType(row, filingTypeId))) continue;
     await store.createReturn({ profileId, taxYear, entity, taxpayerType: returnTaxpayerType(filingTypeId), filingTypeId, source: "inquiry", services: ["tax_return"] });
   }
   const fresh = (await store.listTeamReturns()).filter((row) => row.profileId === profileId && !row.archivedAt && row.taxYear === taxYear);
   for (const filingTypeId of filingTypes) {
     if (!known.has(filingTypeId)) continue;
     const current = fresh.find((row) => (row.filingTypeId || row.taxpayerType) === filingTypeId);
-    if (!current) throw new Error("Could not open the return.");
+    if (!current) continue;
     if (current.desk.intakeAnswered && current.services.includes("tax_return")) continue;
     const saved = await store.updateWorkflow(current.id, {
       ...current,
@@ -724,6 +771,7 @@ async function openClientReturn(profile: Profile, taxYear: number, filingTypeId:
     spouseName: freshProfile.spouseName,
     taxYears: freshProfile.taxYears,
   });
+  await syncClient(freshProfile.id);
   if (!current.desk.intakeAnswered || !current.services.includes("tax_return") || current.stage === "lead" || current.stage === "onboarding") {
     const saved = await store.updateWorkflow(current.id, {
       ...current,
@@ -886,6 +934,7 @@ export async function moveReturnStage(id: string, revision: number, stage: strin
       body: "Delivered the return and archived the file.",
     });
   }
+  await syncReturn(id);
   revalidateReturn(current.profileId, id);
   return { ok: true };
 }
@@ -923,6 +972,7 @@ export async function saveReturnWorkflow(id: string, revision: number, data: For
       body: `${parts.join(". ")}.`,
     });
   }
+  await syncReturn(id);
   revalidatePath("/returns");
   revalidatePath("/tasks");
   revalidatePath("/tasks/table");
@@ -1148,6 +1198,7 @@ export async function advanceEngagement(id: string, revision: number, data: Form
       body: "Delivered the return and archived the file.",
     });
   }
+  await syncReturn(id);
   revalidateReturn(current.profileId, id);
 }
 
@@ -1197,7 +1248,33 @@ export async function sendBackEngagement(id: string, revision: number, data: For
     profileId: current.profileId, returnId: id, authorId: staff.id, authorRole: "staff", kind: "note",
     body: `Review correction: ${reason} Sent back to ${stages[stage]}.`,
   });
+  await syncReturn(id);
   revalidateReturn(current.profileId, id);
+}
+
+export async function saveReturnFigures(profileId: string, returnId: string, revision: number, data: FormData) {
+  await requireProfile("staff");
+  const agiRaw = String(data.get("agi") ?? "").trim();
+  const federalRaw = String(data.get("federal") ?? "").trim();
+  const directionRaw = String(data.get("direction") ?? "");
+  const agiCents = agiRaw ? parseDollars(agiRaw) : null;
+  const federalCents = federalRaw ? parseDollars(federalRaw) : null;
+  if (agiRaw && agiCents == null) throw new Error("Enter AGI as a dollar amount.");
+  if ((federalRaw || directionRaw) && (federalCents == null || (directionRaw !== "refund" && directionRaw !== "due"))) {
+    throw new Error("Enter the federal result as a refund or a balance due.");
+  }
+  const direction: FederalDirection | null = federalCents == null ? null : directionRaw === "refund" ? "refund" : "due";
+  const store = getStore();
+  const current = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  if (!current || current.revision !== revision) throw new Error("This return changed. Refresh and try again.");
+  const saved = await store.updateWorkflow(returnId, {
+    ...current,
+    revision,
+    desk: { ...current.desk, agiCents, federalCents, federalDirection: direction },
+  });
+  if (!saved) throw new Error("This return changed. Refresh and try again.");
+  await syncReturn(returnId);
+  revalidateReturn(profileId, returnId);
 }
 
 export async function saveInvoiceRecord(profileId: string, returnId: string, data: FormData) {
@@ -1211,7 +1288,11 @@ export async function saveInvoiceRecord(profileId: string, returnId: string, dat
   const store = getStore();
   const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
   if (!item) throw new Error("Return not found.");
-  await store.saveInvoice({ returnId, amountCents: cents, status, instructions });
+  const currentInvoice = (await store.listInvoices(returnId))[0] ?? null;
+  const connected = await quickBooksConnected();
+  const nextStatus = nextInvoiceStatus({ connected, requested: status, current: currentInvoice?.status ?? null });
+  await store.saveInvoice({ returnId, amountCents: cents, status: nextStatus, instructions });
+  if (nextStatus !== "waived") await syncInvoiceDraft(returnId);
   revalidateReturn(profileId, returnId);
 }
 
@@ -1229,6 +1310,7 @@ export async function createLead(data: FormData) {
   if (!Number.isInteger(taxYear) || taxYear < 1900 || taxYear > 9999) throw new Error("Enter a four-digit tax year.");
   const store = getStore();
   const client = await store.createClient({ email, name });
+  await syncClient(client.id);
   if (client.role !== "client") throw new Error("That email belongs to a teammate.");
   const existing = (await store.listReturns(client.id)).find((item) => item.taxYear === taxYear && item.taxpayerType === taxpayerType && item.entity.toLowerCase() === entity.toLowerCase());
   if (existing) throw new Error("That return is already open.");
@@ -1260,6 +1342,7 @@ export async function openNextYear(profileId: string, returnId: string) {
   });
   const opened = (await store.listReturns(profileId)).find((item) => item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
   if (opened) await runEnteredStage(opened.id);
+  await syncClient(profileId);
   revalidatePath("/returns");
   revalidatePath(`/contacts/${profileId}`);
   redirect("/returns?stage=lead");
@@ -1297,6 +1380,7 @@ export async function recordIntakeReview(profileId: string, returnId: string, da
     authorRole: "staff", kind: action === "request" ? "message" : "note", body});
   if (action === "request") await syncRequestStage(profileId, returnId);
   await runDocumentsReady(profileId, returnId);
+  await syncReturn(returnId);
   revalidateReturn(profileId, returnId);
 }
 
@@ -1333,6 +1417,7 @@ export async function advanceRequest(profileId: string, previousId: string, form
         contentType: file.type || "application/octet-stream",
         bytes: Buffer.from(await file.arrayBuffer()),
       });
+      await syncDocument(doc.id);
       documentId = doc.id;
       body = `Uploaded ${doc.filename} for review.`;
       state = "responded";
@@ -1368,6 +1453,7 @@ export async function advanceRequest(profileId: string, previousId: string, form
   }
   await syncRequestStage(profileId, previous.returnId);
   await runDocumentsReady(profileId, previous.returnId);
+  await syncReturn(previous.returnId);
   revalidateReturn(profileId, previous.returnId);
 }
 
@@ -1447,6 +1533,45 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
   }
   await store.updateWorkflow(returnId, { ...item, waitingOn: derived.waitingOn, nextAction, desk });
   if (saved.status === "accepted") await runFilingAccepted(returnId);
+  await syncReturn(returnId);
+  revalidateReturn(profileId, returnId);
+}
+
+export async function deliverFinalReturn(profileId: string, returnId: string, formData: FormData) {
+  const staff = await requireProfile("staff");
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) throw new Error("Choose the finished return.");
+  if (file.size > 15 * 1024 * 1024) throw new Error("Choose a file up to 15 MB.");
+  const store = getStore();
+  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  if (!item) throw new Error("Return not found.");
+  const document = await store.addDocument({
+    profileId,
+    returnId,
+    kind: "other",
+    filename: file.name,
+    contentType: file.type || "application/pdf",
+    bytes: Buffer.from(await file.arrayBuffer()),
+  });
+  await syncDocument(document.id);
+  await store.addMessage({
+    profileId,
+    returnId,
+    documentId: document.id,
+    authorId: staff.id,
+    authorRole: "staff",
+    kind: "message",
+    body: returnDeliveryMessage,
+  });
+  await ensureAuthorizations(profileId, returnId, item.returnVersion);
+  const fresh = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  if (fresh) {
+    await store.updateWorkflow(returnId, {
+      ...fresh,
+      nextAction: "Client is reviewing the finished return",
+    });
+  }
+  await syncReturn(returnId);
   revalidateReturn(profileId, returnId);
 }
 
@@ -1492,23 +1617,44 @@ export async function reviseReturn(profileId: string, returnId: string) {
   revalidateReturn(profileId, returnId);
 }
 
-export async function attestEfile(returnId: string, form: FormData) {
+export async function attestEfile(returnId: string, form: FormData): Promise<{ error: string } | void> {
   const profile = await requireProfile("client");
   const signer = String(form.get("signer"));
-  const typed = String(form.get("name") ?? "");
-  if (!isEfileSigner(signer) || form.get("confirm") !== "yes") throw new Error("Confirm the authorization.");
+  const typed = String(form.get("name") ?? "").trim();
+  if (!isEfileSigner(signer) || form.get("confirm") !== "yes") return { error: "Confirm the authorization." };
   const store = getStore();
   const [fresh, returns, rows] = await Promise.all([store.getProfile(profile.id), store.listReturns(profile.id), store.listAuthorizations(returnId)]);
   const item = returns.find((row) => row.id === returnId);
-  if (!fresh || !item) throw new Error("Return not found.");
+  if (!fresh || !item) return { error: "Return not found." };
   const expected = signer === "taxpayer" ? fresh.name : fresh.spouseName;
-  if (!expected.trim() || !sameName(typed, expected)) throw new Error("Type the name on this return.");
+  const signature = form.get("signature");
+  const png = signature instanceof File && signature.size > 0 && signature.size <= 2 * 1024 * 1024 ? Buffer.from(await signature.arrayBuffer()) : null;
+  const ink = png && isPng(png) ? png : null;
+  if (typed && (!expected.trim() || !sameName(typed, expected))) return { error: "Type the name on this return." };
+  if (!ink && (!expected.trim() || !sameName(typed, expected))) return { error: "Sign the return." };
   const current = rows.find((row) => row.signer === signer && row.returnVersion === item.returnVersion && row.status === "needed");
-  if (!current) throw new Error("This version does not need that signature.");
+  if (!current) return { error: "This version does not need that signature." };
   const headerList = await headers();
+  let fileNote = typed ? `Attested ${typed}.` : "Signed in the portal.";
+  if (ink) {
+    const saved = await store.addDocument({
+      profileId: profile.id,
+      returnId,
+      kind: "other",
+      filename: returnSignatureFilename(signer),
+      contentType: "image/png",
+      bytes: ink,
+    });
+    try {
+      await syncDocument(saved.id);
+    } catch {
+      // A Drive failure must not block the signature.
+    }
+    fileNote = `${typed ? `Attested ${typed}. ` : ""}Signed in the portal. File ${saved.id}.`;
+  }
   await store.saveAuthorization({
     returnId, signer, returnVersion: item.returnVersion, method: "attested", status: "signed", signedAt: new Date().toISOString(),
-    evidence: `Attested ${typed}. ${headerList.get("x-forwarded-for") ?? "local"}. ${(headerList.get("user-agent") ?? "unknown").slice(0, 180)}`,
+    evidence: `${fileNote} ${headerList.get("x-forwarded-for") ?? "local"}. ${(headerList.get("user-agent") ?? "unknown").slice(0, 180)}`,
   });
   await store.addMessage({
     profileId: profile.id, returnId, authorId: profile.id, authorRole: "client", kind: "event",

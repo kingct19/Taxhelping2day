@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 
 const accepted = ["image/jpeg", "image/png", "image/webp"];
 
-export function AvatarEditor({ name, src }: { name: string; src: string | null }) {
+export function AvatarEditor({ name, src, fallback = null }: { name: string; src: string | null; fallback?: string | null }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -18,6 +18,7 @@ export function AvatarEditor({ name, src }: { name: string; src: string | null }
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const initials = name.trim().slice(0, 1).toUpperCase() || "?";
+  const shown = preview ? null : src ?? fallback;
 
   function choose(file: File | undefined) {
     if (!file) return;
@@ -87,9 +88,9 @@ export function AvatarEditor({ name, src }: { name: string; src: string | null }
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
       <div className="relative size-16 shrink-0 overflow-hidden rounded-full bg-muted">
-        {src && !preview ? (
+        {shown ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={src} alt="" className="size-full object-cover" />
+          <img src={shown} alt="" crossOrigin="anonymous" className="size-full object-cover" />
         ) : (
           <span className="flex size-full items-center justify-center text-lg font-medium">{initials}</span>
         )}

@@ -1,9 +1,8 @@
-import Image from "next/image";
 import { cookies } from "next/headers";
 import { RememberLink } from "@/components/remember-view";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
-import { FileTextIcon } from "lucide-react";
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
+import { SmartdocThumb } from "@/components/smartdocs/smartdoc-thumb";
 import { NewSmartdocDialog } from "@/components/smartdocs/new-smartdoc-dialog";
 import { SmartdocRowActions } from "@/components/smartdocs/smartdoc-row-actions";
 import type { SmartdocRecipient } from "@/components/smartdocs/send-smartdoc-dialog";
@@ -29,21 +28,6 @@ function writtenDate(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
-function SmartdocThumb({ src, name }: { src: string | null; name: string }) {
-  if (!src) {
-    return (
-      <span className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
-        <FileTextIcon className="size-4" aria-hidden="true" />
-      </span>
-    );
-  }
-  return (
-    <span className="relative block h-14 w-10 shrink-0 overflow-hidden rounded-md border bg-white">
-      <Image alt={`Preview of ${name}`} src={src} fill unoptimized sizes="40px" className="object-cover object-top" />
-    </span>
-  );
 }
 
 export default async function SmartdocsPage({ searchParams }: { searchParams: Promise<{ archived?: string }> }) {

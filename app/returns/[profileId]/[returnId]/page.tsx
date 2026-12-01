@@ -1,6 +1,7 @@
 import { ActivityTab } from "@/components/return-workspace/activity-tab";
 import { DocumentsTab } from "@/components/return-workspace/documents-tab";
 import { FilingTab } from "@/components/return-workspace/filing-tab";
+import { FormsTab } from "@/components/return-workspace/forms-tab";
 import { OverviewTab } from "@/components/return-workspace/overview-tab";
 import { PreparationTab } from "@/components/return-workspace/preparation-tab";
 import { ReturnBanner } from "@/components/return-workspace/return-banner";
@@ -12,17 +13,20 @@ import { ReturnTabs } from "@/components/return-workspace/return-tabs";
 import { ReviewTab } from "@/components/return-workspace/review-tab";
 import { SubpageNav } from "@/components/subpage-nav";
 import { advanceEngagement, openNextYear, saveReturnWorkflow, sendBackEngagement } from "@/lib/actions";
+import { retryIntegrationPushes } from "@/lib/integration-actions";
 import { requireProfile } from "@/lib/auth";
-import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
+import { clerkDirectoryByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { refreshOpenPackets } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
 import { missingOrganizer, type GateInput } from "@/lib/engagement";
 import { requestThreads } from "@/lib/request-thread";
 import { documentEntries } from "@/lib/return-documents";
+import { deliveredReturn } from "@/lib/return-delivery";
 import { advanceOffer, blockerLines, isReturnTab, sendBackOffer, type ReturnTab } from "@/lib/return-progress";
 import { getReturnWorkflowState } from "@/lib/return-readiness";
 import { taxpayerTypeLabel } from "@/lib/types";
 import { shownStage } from "@/lib/return-workflow";
+import { integrationAlerts, quickBooksConnected, quickBooksInvoiceUrl, refreshQuickBooksInvoice } from "@/lib/integrations/sync";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
 import { notFound } from "next/navigation";
@@ -36,10 +40,11 @@ export default async function ReviewPage({
   params: Promise<{ profileId: string; returnId: string }>;
   searchParams: Promise<{ conflict?: string; tab?: string; file?: string }>;
 }) {
-  await requireProfile("staff");
+  const staff = await requireProfile("staff");
   const { profileId, returnId } = await params;
   const query = await searchParams;
   await refreshOpenPackets([returnId]);
+  await refreshQuickBooksInvoice(returnId);
   const store = getStore();
   const [team, documents, signatures, messages, profiles, filings, authorizations, invoices, catalog, firmTags, returnTags] = await Promise.all([
     store.listTeamReturns(),
@@ -58,8 +63,10 @@ export default async function ReviewPage({
   const client = profiles.find((person) => person.id === profileId);
   if (!item || !client) notFound();
 
-  const authors = new Map(profiles.map((person) => [person.id, person.name || person.email]));
-  const teammates = profiles.filter((person) => isActiveStaff(person)).map((person) => ({ id: person.id, name: authors.get(person.id) || person.email }));
+  const staffProfiles = profiles.filter((person) => isActiveStaff(person));
+  const { photos, names: clerkNames } = await clerkDirectoryByEmail([client.email, ...staffProfiles.map((person) => person.email)]);
+  const displayName = (person: { name: string; email: string }) => person.name.trim() || clerkNames.get(person.email.trim().toLowerCase()) || person.email;
+  const authors = new Map(profiles.map((person) => [person.id, displayName(person)]));
   const returnMessages = messages.filter((message) => message.returnId === returnId);
   const threads = requestThreads(returnMessages);
   const invoice = invoices[0] ?? null;
@@ -77,6 +84,9 @@ export default async function ReviewPage({
     catalog,
     letter: letter.status,
   };
+  const sentDocumentId = deliveredReturn(returnMessages, returnId)?.documentId;
+  const sentDocument = sentDocumentId ? documents.find((document) => document.id === sentDocumentId) : null;
+  const sentFile = sentDocument ? { id: sentDocument.id, filename: sentDocument.filename } : null;
   const tab: ReturnTab = isReturnTab(query.tab) ? query.tab : "overview";
   const offer = advanceOffer(gate);
   const back = sendBackOffer(gate);
@@ -97,7 +107,26 @@ export default async function ReviewPage({
     desk: item.desk,
   });
   const clientName = client.name || client.email || "Unnamed customer";
-  const photos = await clerkPhotosByEmail([client.email]);
+  const [alerts, booksConnected, quickBooksHref] = await Promise.all([
+    integrationAlerts(profileId, returnId),
+    quickBooksConnected(),
+    quickBooksInvoiceUrl(returnId),
+  ]);
+  const teammates = staffProfiles.map((person) => ({
+    id: person.id,
+    name: displayName(person),
+    avatar: shownAvatar(person.id, person.avatarPath, person.email, photos),
+  }));
+  const face = (id: string | null): { name: string; avatar: string | null } => {
+    const person = id ? profiles.find((row) => row.id === id) : undefined;
+    if (!person) return { name: "Unassigned", avatar: null };
+    return {
+      name: displayName(person),
+      avatar: shownAvatar(person.id, person.avatarPath, person.email, photos),
+    };
+  };
+  const preparerFace = face(item.owner);
+  const reviewerFace = face(item.reviewerId);
   const yearLabel = `${item.taxYear} ${taxpayerTypeLabel(item.taxpayerType).toLowerCase()} return`;
 
   return (
@@ -117,8 +146,8 @@ export default async function ReviewPage({
         avatar={shownAvatar(client.id, client.avatarPath, client.email, photos)}
         yearLabel={yearLabel}
         email={client.email}
-        preparer={authors.get(item.owner ?? "") || "Unassigned"}
-        reviewer={authors.get(item.reviewerId ?? "") || "Unassigned"}
+        preparer={preparerFace}
+        reviewer={reviewerFace}
         due={item.due}
         stage={stage}
         waitingOn={stage === "canceled" ? null : item.waitingOn}
@@ -140,7 +169,21 @@ export default async function ReviewPage({
         source={item.source}
         services={item.services}
         invoice={invoice}
+        quickBooks={booksConnected}
+        quickBooksHref={quickBooksHref}
+        canSendInvoice={booksConnected && staff.staffRank === "owner"}
       />
+      {alerts.length > 0 ? (
+        <form action={retryIntegrationPushes} className="grid gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+          <p>Monday, Drive, or QuickBooks did not get the latest update.</p>
+          <ul>
+            {alerts.map((alert) => <li key={`${alert.provider}-${alert.action}-${alert.subjectId}`}>{alert.error}</li>)}
+          </ul>
+          <input type="hidden" name="profileId" value={profileId} />
+          <input type="hidden" name="returnId" value={returnId} />
+          <button type="submit" className="w-fit text-sm font-medium underline">Retry</button>
+        </form>
+      ) : null}
       <ReturnTags
         returnId={returnId}
         catalog={firmTags}
@@ -154,18 +197,31 @@ export default async function ReviewPage({
         advanceNeedsNote={offer?.needsNote ?? false}
         openYearAction={openYearAction}
       />
-      <ReturnProgress steps={workflowState.stages} operational={stage} profileId={profileId} returnId={returnId} />
+      <ReturnProgress
+        steps={workflowState.stages}
+        operational={stage}
+        profileId={profileId}
+        returnId={returnId}
+        invoice={invoice}
+        quickBooks={booksConnected}
+        quickBooksHref={quickBooksHref}
+        canSendInvoice={booksConnected && staff.staffRank === "owner"}
+      />
       <ReturnTabs tab={tab} profileId={profileId} returnId={returnId} />
-      <ReturnPanelFade panel={tab}>
+      <ReturnPanelFade panel={tab} mode="wait">
       <ReturnPanel
         tab={tab}
         profileId={profileId}
         returnId={returnId}
         gate={gate}
-        preparer={authors.get(item.owner ?? "") || "Unassigned"}
-        reviewer={authors.get(item.reviewerId ?? "") || "Unassigned"}
+        preparer={preparerFace.name}
+        reviewer={reviewerFace.name}
         invoice={invoice}
+        quickBooks={booksConnected}
+        quickBooksHref={quickBooksHref}
+        canSendInvoice={booksConnected && staff.staffRank === "owner"}
         messages={returnMessages}
+        sentFile={sentFile}
         authors={authors}
         workflowState={workflowState}
         teammates={teammates}
@@ -192,7 +248,11 @@ function ReturnPanel({
   preparer,
   reviewer,
   invoice,
+  quickBooks,
+  quickBooksHref,
+  canSendInvoice,
   messages,
+  sentFile,
   authors,
   workflowState,
   teammates,
@@ -213,10 +273,14 @@ function ReturnPanel({
   preparer: string;
   reviewer: string;
   invoice: GateInput["invoice"];
+  quickBooks: boolean;
+  quickBooksHref: string | null;
+  canSendInvoice: boolean;
   messages: Parameters<typeof ActivityTab>[0]["messages"];
+  sentFile: { id: string; filename: string } | null;
   authors: Map<string, string>;
   workflowState: ReturnType<typeof getReturnWorkflowState>;
-  teammates: { id: string; name: string }[];
+  teammates: { id: string; name: string; avatar: string | null }[];
   entries: ReturnType<typeof documentEntries>;
   fileId: string | null;
   showOrganizer: boolean;
@@ -233,10 +297,24 @@ function ReturnPanel({
         <OverviewTab
           profileId={profileId}
           returnId={returnId}
-          email={email}
           state={workflowState}
           messages={messages}
           authors={authors}
+          invoice={invoice}
+          quickBooks={quickBooks}
+          quickBooksHref={quickBooksHref}
+          canSendInvoice={canSendInvoice}
+        />
+      );
+    case "forms":
+      return (
+        <FormsTab
+          profileId={profileId}
+          returnId={returnId}
+          email={email}
+          profile={gate.profile}
+          letter={gate.letter}
+          signatures={gate.signatures}
         />
       );
     case "documents":
@@ -269,8 +347,8 @@ function ReturnPanel({
           gate={gate}
           reviewer={reviewer}
           teammates={teammates}
-          authorizations={authorizations}
           messages={messages}
+          sentFile={sentFile}
           advanceAction={advanceAction}
           sendBackAction={sendBackAction}
         />

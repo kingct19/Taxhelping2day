@@ -6,7 +6,7 @@ import { ReturnWorkerCard, type ReturnWorker } from "@/components/portal/return-
 import { StageChecklist } from "@/components/portal/stage-checklist";
 import { ReturnPanelFade } from "@/components/return-workspace/panel-fade";
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { clientStageDetail, type ClientStage } from "@/lib/client-home";
+import { clientStageDetail, type ClientProgress, type ClientStage } from "@/lib/client-home";
 
 const documentTabs = ["need", "review", "complete"] as const;
 type DocumentTab = (typeof documentTabs)[number];
@@ -27,9 +27,13 @@ function DocumentBody({
   heading,
   canceled = false,
   stage,
+  signed = false,
+  progress,
   summary,
   worker,
   cancel,
+  payment,
+  finished = null,
   counts,
   panels,
 }: {
@@ -38,9 +42,13 @@ function DocumentBody({
   heading: string;
   canceled?: boolean;
   stage: ClientStage;
+  signed?: boolean;
+  progress: ClientProgress;
   summary: string;
   worker: ReturnWorker;
   cancel: ReactNode;
+  payment: ReactNode;
+  finished?: ReactNode;
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
 }) {
@@ -60,9 +68,11 @@ function DocumentBody({
 
   return (
     <div className="grid gap-4">
-      <StageChecklist stage={stage} />
-      <p className="max-w-2xl text-sm text-muted-foreground">{clientStageDetail(stage)}</p>
+      <StageChecklist steps={progress.steps} focus={progress.focus} />
+      <p className="max-w-2xl text-sm text-muted-foreground">{clientStageDetail(stage, signed)}</p>
       <ReturnWorkerCard worker={worker} returnId={returnId} />
+      {payment}
+      {finished}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
           <h2 className="font-serif text-2xl">{heading}</h2>
@@ -100,9 +110,13 @@ export function ReturnDocuments({
   heading,
   canceled = false,
   stage,
+  signed = false,
+  progress,
   summary,
   worker,
   cancel,
+  payment = null,
+  finished = null,
   counts,
   panels,
 }: {
@@ -111,15 +125,19 @@ export function ReturnDocuments({
   heading: string;
   canceled?: boolean;
   stage: ClientStage;
+  signed?: boolean;
+  progress: ClientProgress;
   summary: string;
   worker: ReturnWorker;
   cancel: ReactNode;
+  payment?: ReactNode;
+  finished?: ReactNode;
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
 }) {
   return (
     <ReturnPanelFade panel={returnId} mode="wait">
-      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} summary={summary} worker={worker} cancel={cancel} counts={counts} panels={panels} />
+      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} signed={signed} progress={progress} summary={summary} worker={worker} cancel={cancel} payment={payment} finished={finished} counts={counts} panels={panels} />
     </ReturnPanelFade>
   );
 }

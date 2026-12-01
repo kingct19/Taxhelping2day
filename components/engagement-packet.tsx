@@ -3,6 +3,7 @@ import { LetterTrail, letterPhaseLabel, signingPhase } from "@/components/letter
 import { packetDb, signingConfigured } from "@/lib/docuseal";
 import { engagementLetterTitle } from "@/lib/engagement-letter";
 import { packetFiles, packetSigners } from "@/lib/smartdoc-prefill";
+import { shortDateTime } from "@/lib/return-progress";
 import { getStore } from "@/lib/store";
 import { taxpayerTypeLabel } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button";
 
 type LibraryTemplate = { id: string; name: string; kind: string | null; docuseal_template_id: number | null; archived_at: string | null };
 
-export async function EngagementPacket({ profileId, returnId, email }: { profileId: string; returnId: string; email: string }) {
+export async function EngagementPacket({ profileId, returnId, email, embedded = false }: { profileId: string; returnId: string; email: string; embedded?: boolean }) {
   const db = packetDb();
   const store = getStore();
   const [client, returns] = await Promise.all([store.getProfile(profileId), store.listReturns(profileId)]);
@@ -36,39 +37,49 @@ export async function EngagementPacket({ profileId, returnId, email }: { profile
   const envInLibrary = library.some((template) => template.docuseal_template_id === envTemplate);
   const envSent = packets.some((packet) => packet.template_id === envTemplate && !packet.template_ref);
 
-  return (
-    <section className="grid gap-3 rounded-md border p-4">
-      <div>
-        <h2 className="text-sm font-medium">Send a document</h2>
-        <p className="mt-1 text-sm text-muted-foreground">The client gets an email from DocuSeal. A signature here is for this return.</p>
-      </div>
-      {packets.map((packet) => {
-        const files = packetFiles(packet.files);
-        const signers = packetSigners(packet.signer_states);
-        const signer = signers[0];
-        const phase = signingPhase(packet.status, signer);
-        const template = templates.find((item) => item.id === packet.template_ref);
-        const engagement = template?.kind === "engagement" || (!packet.template_ref && packet.template_id === envTemplate);
-        const title = engagement ? letterTitle : template?.name || "Document";
-        return (
-          <div key={packet.id} className="grid gap-2 text-sm">
+  const sent = packets.map((packet) => {
+    const files = packetFiles(packet.files);
+    const signers = packetSigners(packet.signer_states);
+    const signer = signers[0];
+    const phase = signingPhase(packet.status, signer);
+    const template = templates.find((item) => item.id === packet.template_ref);
+    const engagement = template?.kind === "engagement" || (!packet.template_ref && packet.template_id === envTemplate);
+    return {
+      id: packet.id,
+      files,
+      phase,
+      title: engagement ? letterTitle : template?.name || "Document",
+      recipient: packet.recipient,
+      sentAt: signer?.sentAt || packet.sent_at || null,
+      openedAt: signer?.openedAt || null,
+      signedAt: signer?.completedAt || null,
+    };
+  });
+  const finished = embedded && sent.length > 0 && sent.every((packet) => packet.phase === "signed");
+
+  if (finished) {
+    const signedAt = sent.find((packet) => packet.signedAt)?.signedAt;
+    if (!signedAt) return null;
+    return <p className="text-sm text-muted-foreground">Signed {shortDateTime(signedAt)}</p>;
+  }
+
+  const body = (
+    <>
+      {sent.map((packet) => (
+        <div key={packet.id} className="grid gap-2 text-sm">
+          {embedded ? null : (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium">{title}</p>
-              <Badge variant={phase === "signed" ? "success" : phase === "declined" ? "destructive" : "progress"}>{letterPhaseLabel(phase)}</Badge>
+              <p className="font-medium">{packet.title}</p>
+              <Badge variant={packet.phase === "signed" ? "success" : packet.phase === "declined" ? "destructive" : "progress"}>{letterPhaseLabel(packet.phase)}</Badge>
             </div>
-            <p className="text-muted-foreground">{packet.recipient}</p>
-            <LetterTrail
-              phase={phase}
-              sentAt={signer?.sentAt || packet.sent_at || null}
-              openedAt={signer?.openedAt || null}
-              signedAt={signer?.completedAt || null}
-            />
-            {files.map((file, index) => (
-              <a className="underline" key={`${packet.id}-${index}`} href={`/files/packets/${packet.id}/${index}`}>{file.name}</a>
-            ))}
-          </div>
-        );
-      })}
+          )}
+          <p className="text-muted-foreground">{packet.recipient}</p>
+          <LetterTrail phase={packet.phase} sentAt={packet.sentAt} openedAt={packet.openedAt} signedAt={packet.signedAt} />
+          {packet.files.map((file, index) => (
+            <a className="underline" key={`${packet.id}-${index}`} href={`/files/packets/${packet.id}/${index}`}>{file.name}</a>
+          ))}
+        </div>
+      ))}
       {library.length > 0 ? (
         <SendDocumentForm profileId={profileId} returnId={returnId} email={email} templates={library} />
       ) : null}
@@ -83,6 +94,18 @@ export async function EngagementPacket({ profileId, returnId, email }: { profile
         </p>
       ) : null}
       {!db ? <p className="text-sm text-muted-foreground">Connect Supabase and DocuSeal to send documents for signature.</p> : null}
+    </>
+  );
+
+  if (embedded) return <div className="grid gap-3 border-t pt-3">{body}</div>;
+
+  return (
+    <section className="grid gap-3 rounded-md border p-4">
+      <div>
+        <h2 className="text-sm font-medium">Send a document</h2>
+        <p className="mt-1 text-sm text-muted-foreground">The client gets an email from DocuSeal. A signature here is for this return.</p>
+      </div>
+      {body}
     </section>
   );
 }

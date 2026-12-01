@@ -97,7 +97,7 @@ describe("SignaturesBoard", () => {
     });
     expect(screen.getByRole("heading", { name: "Awaiting preparation" })).toBeInTheDocument();
     expect(screen.getByText(/The firm prepares your engagement letter/)).toBeInTheDocument();
-    expect(screen.getByText(/Form 8879 is requested/)).toBeInTheDocument();
+    expect(screen.getByText(/The finished return shows here to sign/)).toBeInTheDocument();
     expect(screen.getByText(/Form 2848 needs your name/)).toBeInTheDocument();
   });
 

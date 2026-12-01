@@ -34,7 +34,7 @@ export async function EngagementLetterForm({
       {letter.status === "signed" ? <p className="text-sm text-muted-foreground">{letter.title} is signed.</p> : null}
       {letter.status === "declined" ? <p className="text-sm text-muted-foreground">{letter.title} was declined.</p> : null}
       {letter.status === "unsigned" && returns.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Open a return and finish the document review, then send the engagement letter from Smartdocs.</p>
+        <p className="text-sm text-muted-foreground">Open a return, then send the engagement letter from the Forms tab.</p>
       ) : null}
       {letter.status === "unsigned" && returns.length > 0 && templates.length === 0 ? (
         <p className="text-sm text-muted-foreground">

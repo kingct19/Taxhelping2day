@@ -9,7 +9,7 @@ import type { FilingStatus } from "@/lib/types";
 export type Readiness = "not_started" | "in_progress" | "complete" | "blocked" | "needs_attention" | "unknown";
 
 export type StageReadiness = {
-  id: "documents" | "letter" | "preparation" | "review" | "approval" | "filing" | "delivery";
+  id: "documents" | "letter" | "payment" | "preparation" | "review" | "approval" | "filing" | "delivery";
   label: string;
   stage: Stage;
   tab: ReturnTab;
@@ -162,22 +162,19 @@ function letterProgress(input: GateInput): string | null {
   }
 }
 
-export function getLetterReadiness(input: GateInput, documents: { readiness: Readiness }): { readiness: Readiness; detail: string } {
+export function getLetterReadiness(input: GateInput): { readiness: Readiness; detail: string } {
   const signed = input.signatures.some((item) => item.kind === "engagement") || input.letter === "signed";
-  if (signed) return { readiness: "complete", detail: "The client signed the engagement letter" };
+  if (signed) return { readiness: "complete", detail: "The client finished the intake forms" };
   const progress = letterProgress(input);
   if (input.letter === "declined") return { readiness: "blocked", detail: progress ?? "The client declined the engagement letter" };
-  if (documents.readiness !== "complete") {
-    return { readiness: "not_started", detail: "Send it after the required documents are in" };
-  }
   if (before(input.workflow.stage, "documents")) {
-    return { readiness: "not_started", detail: "Send it after the required documents are in" };
+    return { readiness: "not_started", detail: "Intake forms have not started" };
   }
   if (after(input.workflow.stage, "documents")) {
-    return { readiness: "blocked", detail: progress ?? "The engagement letter is not signed" };
+    return { readiness: "blocked", detail: progress ?? "The intake forms are not signed" };
   }
   if (progress) return { readiness: "in_progress", detail: progress };
-  return { readiness: "in_progress", detail: "Send the engagement letter for the client to sign" };
+  return { readiness: "in_progress", detail: "Data form, bank authorization, engagement letter, and power of attorney" };
 }
 
 export function getPreparationReadiness(input: GateInput): { readiness: Readiness; detail: string } {
@@ -278,6 +275,30 @@ export function getFilingReadiness(input: GateInput): { readiness: Readiness; de
   return { readiness: "in_progress", detail: "One or more jurisdictions are still open" };
 }
 
+export function getPaymentReadiness(input: GateInput): { readiness: Readiness; detail: string } {
+  const invoice = input.invoice;
+  const due = input.letter === "signed" || atLeast(input.workflow.stage, "preparation");
+  if (!invoice) {
+    return due
+      ? { readiness: "needs_attention", detail: "Save the fee and send the invoice before preparation." }
+      : { readiness: "not_started", detail: "The invoice goes out during intake, before preparation." };
+  }
+  switch (invoice.status) {
+    case "draft":
+      return { readiness: "needs_attention", detail: "The fee is saved. An owner sends the invoice before preparation." };
+    case "sent":
+      return { readiness: "in_progress", detail: "Invoice sent. QuickBooks marks it paid when the balance is zero." };
+    case "paid":
+      return { readiness: "complete", detail: "Paid" };
+    case "waived":
+      return { readiness: "complete", detail: "Waived" };
+    default: {
+      const exhaustive: never = invoice.status;
+      return exhaustive;
+    }
+  }
+}
+
 export function getDeliveryReadiness(input: GateInput): { readiness: Readiness; detail: string } {
   const accepted = input.filings.some((item) => item.status === "accepted");
   const rejected = input.filings.some((item) => item.status === "rejected");
@@ -306,15 +327,17 @@ function communication(input: GateInput): string {
 
 export function getReturnWorkflowState(input: GateInput): WorkflowState {
   const documents = getDocumentReadiness(input);
-  const letter = getLetterReadiness(input, documents);
+  const letter = getLetterReadiness(input);
+  const payment = getPaymentReadiness(input);
   const preparation = getPreparationReadiness(input);
   const review = getReviewReadiness(input);
   const authorization = getAuthorizationReadiness(input);
   const filing = getFilingReadiness(input);
   const delivery = getDeliveryReadiness(input);
   const stages: StageReadiness[] = [
+    { id: "letter", label: "Intake forms", stage: "documents", tab: "forms", ...letter },
     { id: "documents", label: "Documents", stage: "documents", tab: "documents", ...documents },
-    { id: "letter", label: "Engagement letter", stage: "documents", tab: "overview", ...letter },
+    { id: "payment", label: "Payment", stage: "documents", tab: "overview", ...payment },
     { id: "preparation", label: "Preparation", stage: "preparation", tab: "preparation", ...preparation },
     { id: "review", label: "Internal Review", stage: "review", tab: "review", ...review },
     { id: "approval", label: "Client Authorization", stage: "approval", tab: "review", ...authorization },
@@ -341,8 +364,9 @@ export function getReturnWorkflowState(input: GateInput): WorkflowState {
     overall,
     actions,
     summary: [
+      { label: "Intake forms", value: letter.detail },
       { label: "Documents", value: documents.detail },
-      { label: "Engagement", value: letter.detail },
+      { label: "Payment", value: payment.detail },
       { label: "Preparation", value: openPrep.length ? `${openPrep.length} open ${openPrep.length === 1 ? "issue" : "issues"}` : preparation.detail },
       { label: "Review", value: review.detail },
       { label: "Authorization", value: authorization.detail },
@@ -383,17 +407,41 @@ function workActions(input: GateInput, stages: StageReadiness[], href: (tab: Ret
       due,
     });
   }
+  const paymentStage = stages.find((stage) => stage.id === "payment");
+  if (paymentStage?.readiness === "needs_attention") {
+    actions.push({
+      id: "payment",
+      title: input.invoice ? "Send the invoice" : "Create the invoice",
+      description: paymentStage.detail,
+      priority: "high",
+      who: "Owner",
+      blocking: true,
+      href: href("overview"),
+      due,
+    });
+  } else if (paymentStage?.readiness === "in_progress") {
+    actions.push({
+      id: "payment",
+      title: "Waiting on payment",
+      description: paymentStage.detail,
+      priority: "normal",
+      who: "Client",
+      blocking: false,
+      href: href("overview"),
+      due,
+    });
+  }
   const letterStage = stages.find((stage) => stage.id === "letter");
   if (letterStage?.readiness === "in_progress" || letterStage?.readiness === "blocked") {
     const sent = input.letter === "sent" || input.letter === "opened" || input.letter === "declined";
     actions.push({
       id: "letter",
-      title: input.letter === "declined" ? "The engagement letter was declined" : sent ? "Waiting on the engagement letter" : "Send the engagement letter",
+      title: input.letter === "declined" ? "The engagement letter was declined" : sent ? "Waiting on the intake forms" : "Send the intake forms",
       description: letterStage.detail,
       priority: "high",
       who: "Preparer",
       blocking: true,
-      href: href("overview"),
+      href: href("forms"),
       due,
     });
   }

@@ -5,7 +5,7 @@ import { initialWorkflow, type TeamReturn } from "../lib/return-workflow";
 import { requestThreads } from "../lib/request-thread";
 import type { IntakeAnswers } from "../lib/filing-needs";
 import { documentRequests, seasonFor } from "../lib/season";
-import type { DocumentRecord, Message, Profile, SignatureRecord } from "../lib/types";
+import type { DocumentRecord, Invoice, Message, Profile, SignatureRecord } from "../lib/types";
 
 const profile: Profile = {
   id: "profile-1",
@@ -85,9 +85,10 @@ const docs: DocumentRecord[] = [
   { id: "form-1099", profileId: profile.id, returnId: null, kind: "1099", filename: "1099.pdf", contentType: "application/pdf", createdAt: "2026-01-01T00:00:00.000Z" },
 ];
 const intake: IntakeAnswers = { answered: true, needs: ["wages"] };
-assert.equal(seasonFor(profile, [], [], intake), "documents");
-assert.equal(seasonFor(profile, [], docs, intake), "letter");
 const signed: SignatureRecord = { id: "sig", profileId: profile.id, kind: "engagement", signedAt: "2026-02-01T00:00:00.000Z", ip: "127.0.0.1", userAgent: "test" };
+assert.equal(seasonFor(profile, [], [], intake), "letter");
+assert.equal(seasonFor(profile, [], docs, intake), "letter");
+assert.equal(seasonFor(profile, [signed], [], intake), "documents");
 assert.equal(seasonFor(profile, [signed], docs, intake), "ready");
 
 const onboarding = workflow({ stage: "onboarding", desk: { ...emptyDesk(), intakeAnswered: false, filingNeeds: [] } });
@@ -118,8 +119,12 @@ const clearThreads = requestThreads([
 assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: [], threads: clearThreads, authorizations: [], invoice: null, filings: [],
 }) ?? "", /engagement letter is not signed/);
-assert.equal(advanceBlocker({
+const sentInvoice: Invoice = { id: "inv", returnId: "return-1", amountCents: 35000, status: "sent", instructions: "Pay from the QuickBooks email.", updatedAt: "2026-02-02T00:00:00.000Z" };
+assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: [signed], threads: clearThreads, authorizations: [], invoice: null, filings: [],
+}) ?? "", /invoice before preparation/);
+assert.equal(advanceBlocker({
+  workflow: workflow({ stage: "documents" }), profile, signatures: [signed], threads: clearThreads, authorizations: [], invoice: sentInvoice, filings: [],
 }), null);
 
 console.log("workflow order ok");

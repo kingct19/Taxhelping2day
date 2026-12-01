@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { PortalAvatar } from "@/components/portal/portal-avatar";
+import { Badge } from "@/components/ui/badge";
 import { type ReturnWorker } from "@/components/portal/return-worker";
 import { RememberLink } from "@/components/remember-view";
 import { viewCookie } from "@/lib/view-cookie";
@@ -15,6 +16,7 @@ export type PortalReturnItem = {
   need: number;
   review: number;
   complete: number;
+  paymentDue?: boolean;
   worker: ReturnWorker;
 };
 
@@ -53,7 +55,10 @@ export function ReturnList({ items, selectedId }: { items: PortalReturnItem[]; s
               <span className="flex items-start gap-2">
                 <PortalAvatar id={item.worker.id} name={item.worker.name} email={item.worker.email} avatarPath={item.worker.avatarPath} imageUrl={item.worker.imageUrl} className="mt-0.5 size-8 text-[10px]" />
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{item.title}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-medium">{item.title}</span>
+                    {item.paymentDue ? <Badge variant="warning">Payment due</Badge> : null}
+                  </span>
                   <span className="block truncate text-xs text-muted-foreground">{item.worker.name}</span>
                   <span className="block text-xs text-muted-foreground">Form {item.form}</span>
                   <span className="block text-xs text-muted-foreground">{statusLine(item)}</span>

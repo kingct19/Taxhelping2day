@@ -40,8 +40,8 @@ function letterCopy(
   switch (letter.status) {
     case "unsigned":
       return {
-        headline: "The firm is reviewing your documents",
-        detail: "After that review, the team sends the engagement letter. It will be ready to sign here.",
+        headline: "The firm is preparing your intake forms",
+        detail: "The engagement letter will show here when the firm sends it. Sign it before you upload documents.",
         action: null,
         href: null,
       };
@@ -55,7 +55,7 @@ function letterCopy(
     case "opened":
       return {
         headline: next.headline,
-        detail: "You opened the engagement letter. Sign it so preparation can start.",
+        detail: "You opened the engagement letter. Sign it so the firm can collect your documents.",
         action: letter.href ? "Review and sign" : "Finish signing",
         href: letter.href ?? "/portal/signatures",
       };

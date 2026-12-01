@@ -28,7 +28,13 @@ export type ReturnDesk = {
   reviewedVersion: number | null;
   intakeAnswered: boolean;
   filingNeeds: FilingNeed[];
+  agiCents: number | null;
+  federalDirection: FederalDirection | null;
+  federalCents: number | null;
 };
+
+export const federalDirections = ["refund", "due"] as const;
+export type FederalDirection = (typeof federalDirections)[number];
 
 export type CheckItem = { key: string; label: string; required: boolean };
 
@@ -44,6 +50,9 @@ export function emptyDesk(): ReturnDesk {
     reviewedVersion: null,
     intakeAnswered: false,
     filingNeeds: [],
+    agiCents: null,
+    federalDirection: null,
+    federalCents: null,
   };
 }
 
@@ -172,7 +181,20 @@ export function parseDesk(value: unknown): ReturnDesk {
     reviewedVersion: typeof row.reviewedVersion === "number" ? row.reviewedVersion : null,
     intakeAnswered: row.intakeAnswered === true,
     filingNeeds: Array.isArray(row.filingNeeds) ? row.filingNeeds.filter((need): need is FilingNeed => typeof need === "string" && isFilingNeed(need)) : [],
+    agiCents: cents(row.agiCents),
+    federalDirection: direction(row.federalDirection),
+    federalCents: cents(row.federalCents),
   };
+}
+
+function cents(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100_000_000_000) return null;
+  return value;
+}
+
+function direction(value: unknown): FederalDirection | null {
+  if (value === "refund" || value === "due") return value;
+  return null;
 }
 
 export function missingRequiredChecks(items: CheckItem[], saved: Record<string, DeskCheck>): string[] {

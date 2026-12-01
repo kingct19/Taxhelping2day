@@ -5,9 +5,12 @@ import { useSavedState } from "@/hooks/use-saved-state";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { advanceRequest, recordIntakeReview, remindRequest } from "@/lib/actions";
 import type { DocumentEntry, DocumentGroup } from "@/lib/return-documents";
+import { returnFieldClass } from "@/lib/return-progress";
 import { cn } from "@/lib/utils";
 
 type DocumentFilter = "all" | DocumentGroup | "review" | "waiting" | "missing";
@@ -121,6 +124,30 @@ export function DocumentManager({
             })}
           </ul>
         )}
+        <Dialog>
+          <DialogTrigger render={<Button type="button" variant="outline" className="w-full" />}>Missing documents</DialogTrigger>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Ask the customer</DialogTitle>
+              <DialogDescription>This shows up in their portal.</DialogDescription>
+            </DialogHeader>
+            <form action={recordIntakeReview.bind(null, profileId, returnId)} className="grid gap-3">
+              <label htmlFor="request" className="grid gap-1">
+                <span className="text-xs font-medium text-muted-foreground">What you need</span>
+                <Textarea id="request" name="detail" required maxLength={1000} placeholder="Which document or correction do you need?" rows={2} />
+              </label>
+              <label className="grid gap-1">
+                <span className="text-xs font-medium text-muted-foreground">How it affects the return</span>
+                <select className={returnFieldClass} name="block" defaultValue="filing">
+                  <option value="start">We cannot start without it</option>
+                  <option value="filing">We cannot file without it</option>
+                  <option value="info">For our notes only</option>
+                </select>
+              </label>
+              <Button className="w-fit" type="submit" name="action" value="request" size="sm">Send to their portal</Button>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
       <DocumentDetail profileId={profileId} returnId={returnId} entry={selected} />
     </div>

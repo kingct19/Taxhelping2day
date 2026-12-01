@@ -12,6 +12,7 @@ import {
 import { firm, siteUrl } from "@/lib/firm";
 import { intakeBlocker } from "@/lib/engagement";
 import { deriveStage } from "@/lib/next-action";
+import { syncReturn } from "@/lib/integrations/sync";
 import { seedOrganizer } from "@/lib/organizer";
 import { requestThreads } from "@/lib/request-thread";
 import { stageIndex, stageOrder, stages, type Stage, type TeamReturn } from "@/lib/return-workflow";
@@ -115,6 +116,7 @@ async function moveReturn(current: TeamReturn, rule: Automation, stage: Stage): 
       body: `Moved to ${stages[stage]} by automation “${rule.name}”.`,
     });
   }
+  await syncReturn(current.id);
   const fresh = (await store.listTeamReturns()).find((row) => row.id === current.id);
   return fresh ?? { ...current, stage };
 }

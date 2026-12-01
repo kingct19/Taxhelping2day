@@ -5,8 +5,14 @@ const batchSize = 100;
 
 export type ClerkPhotoUser = {
   imageUrl: string;
+  firstName: string | null;
+  lastName: string | null;
   emailAddresses: { emailAddress: string }[];
 };
+
+export function clerkPersonName(user: { firstName: string | null; lastName: string | null }): string {
+  return [user.firstName, user.lastName].map((part) => part?.trim() ?? "").filter(Boolean).join(" ");
+}
 
 export function photosFromClerkUsers(emails: string[], users: ClerkPhotoUser[]): Map<string, string> {
   const wanted = new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean));
@@ -33,9 +39,9 @@ export function shownAvatar(
   return clerkPhotos.get(email.trim().toLowerCase()) ?? null;
 }
 
-export async function clerkPhotosByEmail(emails: string[]): Promise<Map<string, string>> {
+export async function clerkDirectoryByEmail(emails: string[]): Promise<{ photos: Map<string, string>; names: Map<string, string> }> {
   const wanted = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
-  if (wanted.length === 0) return new Map();
+  if (wanted.length === 0) return { photos: new Map(), names: new Map() };
   try {
     const clerk = await clerkClient();
     const users: ClerkPhotoUser[] = [];
@@ -49,8 +55,22 @@ export async function clerkPhotosByEmail(emails: string[]): Promise<Map<string, 
         if (page.data.length === 0 || offset >= page.totalCount) break;
       }
     }
-    return photosFromClerkUsers(wanted, users);
+    const names = new Map<string, string>();
+    for (const user of users) {
+      const name = clerkPersonName(user);
+      if (!name) continue;
+      for (const address of user.emailAddresses) {
+        const email = address.emailAddress.trim().toLowerCase();
+        if (wanted.includes(email)) names.set(email, name);
+      }
+    }
+    return { photos: photosFromClerkUsers(wanted, users), names };
   } catch {
-    return new Map();
+    return { photos: new Map(), names: new Map() };
   }
+}
+
+export async function clerkPhotosByEmail(emails: string[]): Promise<Map<string, string>> {
+  const { photos } = await clerkDirectoryByEmail(emails);
+  return photos;
 }

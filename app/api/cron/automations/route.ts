@@ -1,4 +1,5 @@
 import { runDueAutomations } from "@/lib/automation-run";
+import { refreshSentInvoices } from "@/lib/integrations/sync";
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -6,5 +7,6 @@ export async function GET(request: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
   await runDueAutomations({ revalidate: true });
+  await refreshSentInvoices();
   return Response.json({ ok: true });
 }

@@ -168,7 +168,7 @@ export function sourceLabel(source: LeadSource): string {
 
 export const clientSteps = [
   { id: "details", label: "Your details" },
-  { id: "letter", label: "Engagement letter" },
+  { id: "letter", label: "Intake forms" },
   { id: "documents", label: "Documents" },
   { id: "preparing", label: "In preparation" },
   { id: "approval", label: "Review and sign" },

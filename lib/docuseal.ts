@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { runDocumentsReady } from "@/lib/automation-run";
+import { syncSignature } from "@/lib/integrations/sync";
 import { localPacketDb } from "@/lib/signing-local";
 import { getStore } from "@/lib/store";
 
@@ -149,13 +150,14 @@ export async function syncSubmission(submissionId: number) {
     if (engagementPdf && engagementLetter && taxReturn) {
       const signed = await store.listSignatures(taxReturn.profileId);
       if (!signed.some((item) => item.kind === "engagement")) {
-        await store.addSignature({
+        const signed = await store.addSignature({
           profileId: taxReturn.profileId,
           kind: "engagement",
           ip: "docuseal",
           userAgent: "docuseal",
           bytes: engagementPdf,
         });
+        await syncSignature(signed.id);
         await store.addMessage({
           profileId: taxReturn.profileId,
           returnId: taxReturn.id,

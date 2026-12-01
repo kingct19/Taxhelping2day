@@ -1,4 +1,6 @@
 import { missingOrganizer } from "@/lib/engagement";
+import { returnDeliveryMessage } from "@/lib/return-delivery";
+import { isReturnSignatureFile } from "@/lib/return-signature";
 import type { ReturnDesk } from "@/lib/return-desk";
 import { clientOwes, requestBlockLabel, requestLabel, staffOwes, type RequestThread } from "@/lib/request-thread";
 import { requestTone, type StatusTone } from "@/lib/status-tone";
@@ -95,6 +97,11 @@ export function documentEntries(input: {
     return !input.messages.some((row) => row.documentId === doc.id && row.requestState && row.returnId && row.returnId !== input.returnId);
   });
   const claimed = new Set<string>();
+  const delivered = new Set(
+    input.messages
+      .filter((entry) => entry.returnId === input.returnId && entry.body === returnDeliveryMessage && entry.documentId)
+      .map((entry) => entry.documentId as string),
+  );
   const rows: DocumentEntry[] = [];
 
   function uploaderFor(documentId: string | null): string | null {
@@ -153,10 +160,12 @@ export function documentEntries(input: {
 
   for (const document of documents) {
     if (claimed.has(document.id)) continue;
+    const finished = delivered.has(document.id);
+    const signature = isReturnSignatureFile(document.filename);
     rows.push({
       id: `file:${document.id}`,
-      label: document.filename,
-      meta: `${documentKindLabel(document.kind)} · ${when(document.createdAt)}`,
+      label: signature ? "Return signature" : finished ? "Finished return" : document.filename,
+      meta: `${signature || finished ? document.filename : documentKindLabel(document.kind)} · ${when(document.createdAt)}`,
       status: "On file",
       tone: "neutral",
       category: "file",
@@ -165,7 +174,7 @@ export function documentEntries(input: {
       contentType: document.contentType,
       reviewed: reviewed.has(document.id),
       fileId: document.id,
-      group: document.kind === "other" ? "workpaper" : "source",
+      group: signature || finished ? "signed" : document.kind === "other" ? "workpaper" : "source",
       uploader: uploaderFor(document.id),
       history: historyFor(document.id, null),
       request: null,

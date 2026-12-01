@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ActivityIcon, FolderOpenIcon, LayoutDashboardIcon, ListChecksIcon, SendIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
+import { ActivityIcon, FileTextIcon, FolderOpenIcon, LayoutDashboardIcon, ListChecksIcon, SendIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isReturnTab, returnTabHref, returnTabs, type ReturnTab } from "@/lib/return-progress";
 
 const labels: Record<ReturnTab, string> = {
   overview: "Overview",
+  forms: "Forms",
   documents: "Documents",
   preparation: "Preparation",
   review: "Review & Approval",
@@ -17,6 +18,7 @@ const labels: Record<ReturnTab, string> = {
 
 const icons: Record<ReturnTab, LucideIcon> = {
   overview: LayoutDashboardIcon,
+  forms: FileTextIcon,
   documents: FolderOpenIcon,
   preparation: ListChecksIcon,
   review: ShieldCheckIcon,

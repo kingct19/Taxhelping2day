@@ -3,7 +3,7 @@ import { emptyIntake } from "@/lib/filing-needs";
 import { clientOwes, type RequestThread } from "@/lib/request-thread";
 import { filingTypesOf, isTaxpayerType, type DocumentKind, type DocumentRecord, type Profile, type SignatureRecord, type TaxpayerType } from "@/lib/types";
 
-export const seasonStages = ["profile", "scope", "documents", "letter", "ready"] as const;
+export const seasonStages = ["profile", "scope", "letter", "documents", "ready"] as const;
 export type SeasonStage = (typeof seasonStages)[number];
 
 export type DocumentRequest = {
@@ -233,6 +233,7 @@ export function seasonFor(
   scope?: { threads: RequestThread[]; filingTypeId: string },
 ): SeasonStage {
   if (!profile.name || !profile.address || !profile.taxIdLast4) return "profile";
+  if (!intake.answered) return "scope";
   const signed = signatures.some((signature) => signature.kind === "engagement");
   const requests = scope
     ? intake.answered
@@ -244,10 +245,9 @@ export function seasonFor(
       ? documentsForIds(filingTypesOf(profile), catalog)
       : documentRequests(profile.taxpayerType);
   const missing = scope ? returnStillNeedsDocuments(requests, documents, scope.threads) : missingRequests(requests, documents);
-  if (signed) return missing ? "documents" : "ready";
-  if (!intake.answered) return "scope";
+  if (!signed) return "letter";
   if (missing) return "documents";
-  return "letter";
+  return "ready";
 }
 
 export function isSeasonStage(value: string): value is SeasonStage {
@@ -263,7 +263,7 @@ export function seasonLabel(stage: SeasonStage): string {
     case "documents":
       return "Documents";
     case "letter":
-      return "Engagement letter";
+      return "Intake forms";
     case "ready":
       return "Ready to prepare";
     default: {
@@ -282,7 +282,7 @@ export function seasonHeadline(stage: SeasonStage): string {
     case "documents":
       return "Send the records for this return";
     case "letter":
-      return "Sign your engagement letter";
+      return "Complete your intake forms";
     case "ready":
       return "Your return is ready for preparation";
     default: {
@@ -299,9 +299,9 @@ export function seasonDetail(stage: SeasonStage): string {
     case "scope":
       return "Choose every return you are filing. A job and a business are both listed, and each one has its own document list.";
     case "documents":
-      return "Upload the records for what you are filing. The firm reviews them before sending the engagement letter.";
+      return "Upload the records for what you are filing. The firm reviews them after the intake forms are signed.";
     case "letter":
-      return "The firm sends this after reviewing your documents. Preparation starts after you sign. The letter names the work and the fee.";
+      return "Sign the engagement letter before you send documents. It names the work and the fee. A power of attorney is separate, and only when the firm asks for it.";
     case "ready":
       return "The letter is signed and the records are in. Preparation can start.";
     default: {

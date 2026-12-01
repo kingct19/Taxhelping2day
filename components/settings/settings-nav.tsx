@@ -8,6 +8,7 @@ import {
   MessageSquareTextIcon,
   SettingsIcon,
   ShieldIcon,
+  PlugIcon,
   FolderIcon,
   TagIcon,
   UserCheckIcon,
@@ -27,6 +28,7 @@ const groups: { title: string; items: { href: string; label: string; icon: Lucid
       { href: "/settings/teammates", label: "Teammates", icon: UsersIcon },
       { href: "/settings/office-hours", label: "Office hours", icon: ClockIcon },
       { href: "/settings/security", label: "Security", icon: ShieldIcon },
+      { href: "/settings/integrations", label: "Integrations", icon: PlugIcon },
     ],
   },
   {

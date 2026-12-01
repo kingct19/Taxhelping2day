@@ -61,7 +61,7 @@ export function SignaturesBoard({
       <header className="grid gap-1">
         <h1 className="font-serif text-3xl">Signatures</h1>
         <p className="max-w-2xl text-sm text-muted-foreground">
-          The engagement letter, Form 8879, and Form 2848 stay separate. Signing here does not file a return or a power of attorney with the IRS.
+          The engagement letter, the finished return, and Form 2848 stay separate. Signing here does not file a return or a power of attorney with the IRS.
         </p>
       </header>
 
@@ -92,7 +92,7 @@ export function SignaturesBoard({
             </article>
           ) : null}
           {efile ? (
-            <EfilePanel mode="client" profileId={efile.profileId} returnId={efile.returnId} returnVersion={efile.returnVersion} authorizations={efile.authorizations} />
+            <EfilePanel mode="client" profileId={efile.profileId} returnId={efile.returnId} returnVersion={efile.returnVersion} authorizations={efile.authorizations} signerNames={{ taxpayer: profile.name, spouse: profile.spouseName }} />
           ) : null}
           {readyPoa ? <PoaPanel profile={profile} signed={null} /> : null}
         </section>
@@ -105,7 +105,7 @@ export function SignaturesBoard({
             <p className="rounded-xl bg-card px-3 py-3 text-sm text-muted-foreground ring-1 ring-foreground/10">The firm prepares your engagement letter. It will show here when they send it.</p>
           ) : null}
           {sections.awaitingEfile ? (
-            <p className="rounded-xl bg-card px-3 py-3 text-sm text-muted-foreground ring-1 ring-foreground/10">Form 8879 is requested when a return version is ready to e-file.</p>
+            <p className="rounded-xl bg-card px-3 py-3 text-sm text-muted-foreground ring-1 ring-foreground/10">The finished return shows here to sign once the firm uploads it.</p>
           ) : null}
           {sections.awaitingPoa ? (
             <p className="rounded-xl bg-card px-3 py-3 text-sm text-muted-foreground ring-1 ring-foreground/10">Form 2848 needs your name, address, taxpayer ID, and tax years before you can sign.</p>
@@ -142,7 +142,7 @@ export function SignaturesBoard({
           ) : null}
           {signedAuthorizations.map((item) => (
             <p key={item.id} className="text-sm">
-              Form 8879 · {signerLabel(item.signer)} · signed {item.signedAt ? shortDate(item.signedAt) : ""}
+              Return signature · {signerLabel(item.signer)} · signed {item.signedAt ? shortDate(item.signedAt) : ""}
               {item.method === "manual" ? " · paper, recorded by the firm" : " · typed authorization for this version"}
             </p>
           ))}

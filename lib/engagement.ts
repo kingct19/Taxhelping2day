@@ -76,6 +76,9 @@ export function advanceBlocker(input: GateInput): string | null {
       const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, "preparation", input.catalog);
       if (intake) return intake;
       if (!signatures.some((item) => item.kind === "engagement")) return "The engagement letter is not signed.";
+      if (!invoice || (invoice.status !== "sent" && invoice.status !== "paid" && invoice.status !== "waived")) {
+        return "Send, pay, or waive the invoice before preparation.";
+      }
       return null;
     }
     case "preparation":
@@ -125,12 +128,13 @@ export function clientStepFor(stage: Workflow["stage"], season: SeasonStage): nu
     case "lead":
       return 0;
     case "onboarding":
-      if (season === "scope") return 1;
+      if (season === "scope" || season === "letter") return 1;
       if (season === "documents") return 2;
-      if (season === "letter" || season === "ready") return 3;
+      if (season === "ready") return 3;
       return 0;
     case "documents":
-      if (season === "letter" || season === "ready") return 3;
+      if (season === "letter") return 1;
+      if (season === "ready") return 3;
       return 2;
     case "preparation":
     case "review":

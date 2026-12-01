@@ -1,39 +1,93 @@
 import Link from "next/link";
-import { EngagementPacket } from "@/components/engagement-packet";
+import { QuickBooksLogo } from "@/components/logos/quickbooks";
+import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { describeActivity, returnTabHref, shortDate, shortDateTime } from "@/lib/return-progress";
-import { readinessLabel, type Readiness, type WorkAction, type WorkflowState } from "@/lib/return-readiness";
-import type { Message } from "@/lib/types";
+import type { Readiness, WorkAction, WorkflowState } from "@/lib/return-readiness";
+import type { StatusTone } from "@/lib/status-tone";
+import type { InvoiceStatus, Message } from "@/lib/types";
 
-function priorityLabel(priority: WorkAction["priority"]): string {
-  switch (priority) {
-    case "high":
-      return "High";
-    case "normal":
-      return "Normal";
-    case "low":
-      return "Low";
+function actionVerb(action: WorkAction): string {
+  if (action.id.startsWith("doc:")) return "Review";
+  if (action.id === "documents") return "Open documents";
+  if (action.id === "payment") {
+    if (action.title.startsWith("Waiting")) return "View";
+    if (action.title.startsWith("Send")) return "Send invoice";
+    return "Create invoice";
+  }
+  if (action.id === "letter") return action.title.startsWith("Send") ? "Send forms" : "View forms";
+  if (action.id === "reviewer") return "Assign";
+  if (action.id === "authorization") return "Request signature";
+  if (action.id.startsWith("filing:")) return action.title.startsWith("Correct") ? "Correct" : "Record";
+  if (action.id.startsWith("issue:")) return "Open";
+  return "Open";
+}
+
+function actionContext(action: WorkAction): string {
+  const who = action.who === "Client"
+    ? "Waiting on the client"
+    : action.who === "Preparer"
+      ? "For the preparer"
+      : action.who === "Reviewer"
+        ? "For the reviewer"
+        : action.who === "Owner"
+          ? "For the owner"
+          : action.who === "Firm"
+            ? "For the firm"
+            : action.who === "Unassigned"
+              ? "No preparer assigned"
+              : action.who === "Assigned"
+                ? "Assigned"
+                : action.who;
+  const parts = [who];
+  if (action.due) parts.push(`due ${shortDate(action.due)}`);
+  if (action.blocking) parts.push("stops the return");
+  else if (action.priority === "low") parts.push("when there is time");
+  return parts.join(" · ");
+}
+
+type Step = WorkflowState["stages"][number];
+
+function stepName(id: Step["id"]): string {
+  switch (id) {
+    case "letter":
+      return "Intake forms";
+    case "documents":
+      return "Documents";
+    case "payment":
+      return "Payment";
+    case "preparation":
+      return "Preparation";
+    case "review":
+      return "Review";
+    case "approval":
+      return "Signature";
+    case "filing":
+      return "Filing";
+    case "delivery":
+      return "Delivery";
     default: {
-      const exhaustive: never = priority;
+      const exhaustive: never = id;
       return exhaustive;
     }
   }
 }
 
-function readinessTone(readiness: Readiness): "success" | "destructive" | "attention" | "progress" | "neutral" {
+function standingPill(readiness: Readiness): { label: string; tone: StatusTone } {
   switch (readiness) {
     case "complete":
-      return "success";
-    case "blocked":
-      return "destructive";
+      return { label: "Done", tone: "success" };
     case "needs_attention":
+      return { label: "Needs you", tone: "warning" };
     case "unknown":
-      return "attention";
+      return { label: "Check", tone: "attention" };
+    case "blocked":
+      return { label: "Stopped", tone: "destructive" };
     case "in_progress":
-      return "progress";
+      return { label: "In progress", tone: "progress" };
     case "not_started":
-      return "neutral";
+      return { label: "Not yet", tone: "neutral" };
     default: {
       const exhaustive: never = readiness;
       return exhaustive;
@@ -41,67 +95,119 @@ function readinessTone(readiness: Readiness): "success" | "destructive" | "atten
   }
 }
 
+function actionDetail(action: WorkAction): string | null {
+  const text = action.description.trim();
+  if (!text || text === action.title || text === "Preparation issue" || text === "Review correction") return null;
+  return text;
+}
+
 export function OverviewTab({
   profileId,
   returnId,
-  email,
   state,
   messages,
   authors,
+  invoice,
+  quickBooks = false,
+  quickBooksHref = null,
+  canSendInvoice = false,
 }: {
   profileId: string;
   returnId: string;
-  email: string;
   state: WorkflowState;
   messages: Message[];
   authors: Map<string, string>;
+  invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
+  quickBooks?: boolean;
+  quickBooksHref?: string | null;
+  canSendInvoice?: boolean;
 }) {
   const recent = [...messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+  const canceled = state.summary.length === 1 && state.summary[0]?.label === "Status" ? state.summary[0].value : null;
+  const waitingMessages = state.summary.find((row) => row.label === "Messages" && row.value !== "Nothing waiting")?.value ?? null;
+  const standing: { id: string; name: string; detail: string | null; label: string; tone: StatusTone }[] = state.stages.map((step) => {
+    const pill = standingPill(step.readiness);
+    const quiet = step.readiness === "complete" || step.readiness === "not_started";
+    return { id: step.id, name: stepName(step.id), detail: quiet ? null : step.detail, ...pill };
+  });
+  if (waitingMessages) {
+    const afterDocuments = standing.findIndex((row) => row.id === "documents");
+    standing.splice(afterDocuments + 1, 0, { id: "messages", name: "Messages", detail: waitingMessages, label: "Needs you", tone: "warning" });
+  }
 
   return (
     <div className="grid gap-3 lg:grid-cols-2">
       <section className="grid content-start gap-2 rounded-lg border p-3 lg:col-span-2">
-        <h2 className="text-sm font-medium">Action required</h2>
+        <h2 className="text-sm font-medium">Do this next</h2>
         {state.actions.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing is waiting on this return.</p>
         ) : (
           <ul className="grid gap-2">
-            {state.actions.map((action) => (
-              <li key={action.id} className="flex items-start justify-between gap-3 rounded-lg border px-3 py-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{action.title}</p>
-                  <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">{action.description}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <Badge variant={action.priority === "high" ? "warning" : "neutral"}>{priorityLabel(action.priority)}</Badge>
-                    <Badge variant={action.blocking ? "destructive" : "neutral"}>{action.blocking ? "Blocking" : "Not blocking"}</Badge>
-                    <span className="text-xs text-muted-foreground">{action.who}</span>
-                    {action.due ? <span className="text-xs text-muted-foreground">Due {shortDate(action.due)}</span> : null}
+            {state.actions.map((action) => {
+              const detail = actionDetail(action);
+              return (
+                <li key={action.id} className="flex items-start justify-between gap-3 rounded-lg border px-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{action.title}</p>
+                    {detail ? <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{detail}</p> : null}
+                    <p className="mt-1 text-xs text-muted-foreground">{actionContext(action)}</p>
                   </div>
+                  {action.id === "payment" && action.who === "Client" && quickBooksHref ? (
+                    <Button nativeButton={false} size="sm" variant="outline" className="shrink-0" render={<a href={quickBooksHref} target="_blank" rel="noreferrer" />}>
+                      <QuickBooksLogo title="" data-icon="inline-start" />
+                      Open in QuickBooks
+                    </Button>
+                  ) : action.id === "payment" ? (
+                    <InvoiceDialog
+                      profileId={profileId}
+                      returnId={returnId}
+                      invoice={invoice}
+                      quickBooks={quickBooks}
+                      quickBooksHref={quickBooksHref}
+                      canSendInvoice={canSendInvoice}
+                      trigger={
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="shrink-0 bg-background"
+                        >
+                          <QuickBooksLogo title="" data-icon="inline-start" />
+                          {actionVerb(action)}
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <Button nativeButton={false} size="sm" variant={action.who === "Client" ? "outline" : "default"} className="shrink-0" render={<Link href={action.href} />}>
+                      {actionVerb(action)}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      <section className="grid content-start gap-3 rounded-lg border p-3">
+        <h2 className="text-sm font-medium">Where this return stands</h2>
+        {canceled ? (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm">{canceled}</p>
+            <Badge variant="destructive">Canceled</Badge>
+          </div>
+        ) : (
+          <ul className="grid">
+            {standing.map((row) => (
+              <li key={row.id} className="flex items-start justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0">
+                <div className="min-w-0">
+                  <p className="text-sm">{row.name}</p>
+                  {row.detail ? <p className="text-xs text-muted-foreground">{row.detail}</p> : null}
                 </div>
-                <Button nativeButton={false} size="sm" className="shrink-0" render={<Link href={action.href} />}>
-                  Open
-                </Button>
+                <Badge variant={row.tone}>{row.label}</Badge>
               </li>
             ))}
           </ul>
         )}
-      </section>
-      <div className="lg:col-span-2">
-        <EngagementPacket profileId={profileId} returnId={returnId} email={email} />
-      </div>
-      <section className="grid content-start gap-3 rounded-lg border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-medium">Status</h2>
-          <Badge variant={readinessTone(state.overall)}>{readinessLabel(state.overall)}</Badge>
-        </div>
-        <ul className="grid">
-          {state.summary.map((row) => (
-            <li key={row.label} className="grid gap-0.5 border-t py-2 first:border-t-0 first:pt-0">
-              <span className="text-xs font-medium text-muted-foreground">{row.label}</span>
-              <span className="text-sm">{row.value}</span>
-            </li>
-          ))}
-        </ul>
       </section>
       <section className="grid content-start gap-3 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">

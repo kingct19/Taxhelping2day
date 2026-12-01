@@ -1,6 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRightIcon, ClockIcon, FileTextIcon, LightbulbIcon, UserRoundIcon } from "lucide-react";
+import { FinishedReturn } from "@/components/portal/finished-return";
+import { PaymentDue } from "@/components/portal/payment-due";
 import { PortalAvatar } from "@/components/portal/portal-avatar";
 import { ReplyHours } from "@/components/portal/reply-hours";
 import { StageChecklist } from "@/components/portal/stage-checklist";
@@ -11,7 +13,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import {
   clientActions,
   clientFirstName,
-  deriveClientStage,
+  clientProgress,
+  returnVersionSigned,
   documentsForReturn,
   firmRequestedPoa,
   pickReturn,
@@ -24,6 +27,8 @@ import { emptyIntake } from "@/lib/filing-needs";
 import { seasonFor } from "@/lib/season";
 import { refreshProfileLetters } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
+import { invoicePaymentUrls } from "@/lib/integrations/sync";
+import { deliveredReturn } from "@/lib/return-delivery";
 import { clerkPhotosByEmail } from "@/lib/clerk-photos";
 import { firm } from "@/lib/firm";
 import { replyExpectation, summarizeHours } from "@/lib/office-hours";
@@ -65,6 +70,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
   const letter: LetterSnapshot = letterState.status;
   const returnIds = new Set(mine.map((item) => item.id));
   const sentInvoices = invoices.filter((invoice) => returnIds.has(invoice.returnId) && invoice.status === "sent");
+  const paymentUrls = await invoicePaymentUrls(sentInvoices.map((invoice) => invoice.returnId));
   const poaAsked = firmRequestedPoa(messages);
   const rows = open.map((item) => {
     const name = returnTypeName(item, catalog);
@@ -97,7 +103,9 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
       authorizations: authorizations.filter((item) => item.returnId === row.item.id),
       filings: filings.filter((filing) => filing.returnId === row.item.id),
       invoice: sentInvoices.find((invoice) => invoice.returnId === row.item.id) ?? null,
+      paymentUrl: paymentUrls.get(row.item.id) ?? null,
       returnVersion: row.item.returnVersion,
+      returnCopy: deliveredReturn(messages, row.item.id) !== null,
     })),
   });
   const owner = current?.owner ? await store.getProfile(current.owner) : null;
@@ -127,18 +135,19 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
       };
     });
   const primary = rows.find((row) => row.item.id === current?.id) ?? rows[0] ?? null;
-  const season = rows.some((row) => row.holdsUpload) ? "documents" : primary?.season ?? seasonFor(profile, signatures, documents, emptyIntake(), catalog);
-  const progress = rows.some((row) => row.holdsUpload)
-    ? "upload_documents"
-    : deriveClientStage({
-        returnStage: primary?.item.stage ?? null,
-        filings: filings.filter((filing) => filing.returnId === primary?.item.id),
-        season,
-      });
+  const season = primary?.season ?? seasonFor(profile, signatures, documents, emptyIntake(), catalog);
+  const progress = clientProgress({
+    returnStage: primary?.item.stage ?? null,
+    filings: filings.filter((filing) => filing.returnId === primary?.item.id),
+    season,
+    invoiceStatus: invoices.find((invoice) => invoice.returnId === primary?.item.id)?.status ?? null,
+    signed: primary ? returnVersionSigned(authorizations, primary.item.id, primary.item.returnVersion) : false,
+  });
   const first = clientFirstName(profile.name);
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const preparerName = owner?.name || firm.representative;
+  const listedActions = actions.filter((action) => !action.id.startsWith("invoice-"));
   const documentCount = actions.filter((action) => action.href.startsWith("/portal/documents")).length;
   const signatureCount = actions.filter((action) => action.href.startsWith("/portal/signatures")).length;
 
@@ -147,14 +156,17 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
       <div className="flex flex-col gap-4 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-4">
         <Card className="shadow-none">
           <CardContent>
-            <StageChecklist stage={progress} />
+            <StageChecklist steps={progress.steps} focus={progress.focus} />
             {rows.length > 0 ? (
               <ul className="mt-4 grid gap-2">
                 {rows.map((row) => (
                   <li key={row.item.id}>
                     <Link href={`/portal/documents?return=${row.item.id}`} className="flex items-center justify-between gap-3 rounded-lg px-2 py-1 text-sm hover:bg-muted">
                       <span>{row.item.taxYear} · {returnTypeName(row.item, catalog).label}</span>
-                      <span className="text-muted-foreground">{row.status}</span>
+                      <span className="flex items-center gap-2">
+                        {sentInvoices.some((invoice) => invoice.returnId === row.item.id) ? <span className="font-medium text-amber-800 dark:text-amber-300">Payment due</span> : null}
+                        <span className="text-muted-foreground">{row.status}</span>
+                      </span>
                     </Link>
                   </li>
                 ))}
@@ -162,6 +174,40 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
             ) : null}
           </CardContent>
         </Card>
+        {open.flatMap((item) => {
+          const delivery = deliveredReturn(messages, item.id);
+          const file = delivery?.documentId ? documents.find((document) => document.id === delivery.documentId) : null;
+          const versionApprovals = authorizations.filter((approval) => approval.returnId === item.id && approval.returnVersion === item.returnVersion);
+          const approved = versionApprovals.length > 0 && versionApprovals.every((approval) => approval.status === "signed");
+          if (!file || approved) return [];
+          return [
+            <FinishedReturn
+              key={file.id}
+              filename={file.filename}
+              fileId={file.id}
+              profileId={profile.id}
+              returnId={item.id}
+              returnVersion={item.returnVersion}
+              authorizations={authorizations}
+              signerNames={{ taxpayer: profile.name, spouse: profile.spouseName }}
+            />,
+          ];
+        })}
+        {sentInvoices.map((item) => {
+          const taxReturn = mine.find((row) => row.id === item.returnId);
+          const paymentUrl = paymentUrls.get(item.returnId) ?? null;
+          const label = rows.find((row) => row.item.id === item.returnId)?.label ?? (taxReturn ? `${taxReturn.taxYear} ${taxReturn.entity}` : "Invoice");
+          return (
+            <PaymentDue
+              key={item.id}
+              amount={`$${formatDollars(item.amountCents)}`}
+              title={label}
+              detail={item.instructions || (paymentUrl ? "Pay in QuickBooks. This portal does not charge a card." : "The firm emailed this invoice from QuickBooks. Pay from that email. This portal does not charge a card.")}
+              href={paymentUrl}
+              readOnly={readOnly}
+            />
+          );
+        })}
         <div className="grid grid-cols-12 gap-4">
           <Card className="relative col-span-12 overflow-hidden shadow-none xl:col-span-8 lg:min-h-48">
             <CardContent className="flex h-full flex-col justify-center gap-4 lg:pe-64">
@@ -213,6 +259,12 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
                 <p className="mt-1 text-xs text-muted-foreground">waiting on you</p>
               </div>
               <ul className="mt-auto flex flex-col gap-3 text-sm">
+                {sentInvoices.length > 0 ? (
+                  <li className="flex items-center justify-between gap-3">
+                    <span className="font-medium text-amber-800 dark:text-amber-300">Payment due</span>
+                    <span className="font-medium text-amber-800 tabular-nums dark:text-amber-300">{sentInvoices.length.toLocaleString("en-US")}</span>
+                  </li>
+                ) : null}
                 <li className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">Documents</span>
                   <span className="tabular-nums">{documentCount.toLocaleString("en-US")}</span>
@@ -249,11 +301,11 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
                   </Button>
                 )}
               </div>
-              {actions.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Nothing is waiting on you. We will message you if that changes.</p>
+              {listedActions.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{sentInvoices.length > 0 ? "Nothing else is waiting on you." : "Nothing is waiting on you. We will message you if that changes."}</p>
               ) : (
                 <ul>
-                  {actions.map((action) => (
+                  {listedActions.map((action) => (
                     <li key={action.id} className="border-b py-3 last:border-b-0">
                       <div className="grid items-center gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
                         <div className="min-w-0">
@@ -261,10 +313,14 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
                           <p className="truncate text-xs text-muted-foreground">{action.detail}</p>
                         </div>
                         {readOnly ? (
-                          <Button size="sm" className="w-fit" disabled>Open</Button>
+                          <Button size="sm" className="w-fit" disabled>{action.label}</Button>
+                        ) : action.href.startsWith("https://") ? (
+                          <Button nativeButton={false} size="sm" className="w-fit" render={<a href={action.href} target="_blank" rel="noreferrer" />}>
+                            {action.label}
+                          </Button>
                         ) : (
                           <Button nativeButton={false} size="sm" className="w-fit" render={<Link href={action.href} />}>
-                            Open
+                            {action.label}
                           </Button>
                         )}
                       </div>
@@ -314,26 +370,6 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
             </CardContent>
           </Card>
 
-          {sentInvoices.length > 0 ? (
-            <Card id="invoice" className="col-span-12 shadow-none">
-              <CardContent className="flex flex-col gap-3">
-                <CardHeading icon={FileTextIcon} title="Invoice" />
-                {sentInvoices.map((item) => {
-                  const taxReturn = mine.find((row) => row.id === item.returnId);
-                  return (
-                    <div key={item.id} className="grid gap-1 text-sm">
-                      <p className="font-medium">
-                        ${formatDollars(item.amountCents)}
-                        {taxReturn ? ` · ${taxReturn.entity} ${taxReturn.taxYear}` : ""}
-                      </p>
-                      <p className="whitespace-pre-wrap text-muted-foreground">{item.instructions || "The firm has not added payment instructions yet."}</p>
-                    </div>
-                  );
-                })}
-                <p className="text-xs text-muted-foreground">This portal does not charge a card. Use the instructions above.</p>
-              </CardContent>
-            </Card>
-          ) : null}
         </div>
       </div>
     </div>
