@@ -6,6 +6,8 @@ function user(overrides: Partial<ClerkPhotoUser> = {}): ClerkPhotoUser {
     imageUrl: "https://img.clerk.com/ada.png",
     emailAddresses: [{ emailAddress: "Ada@Example.com" }],
     ...overrides,
+    firstName: overrides.firstName ?? null,
+    lastName: overrides.lastName ?? null,
   };
 }
 
