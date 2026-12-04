@@ -1,5 +1,6 @@
+import { intakeFormGap } from "@/lib/intake-forms";
 import type { CatalogLists, SeasonStage } from "@/lib/season";
-import { documentRequests, documentsForId } from "@/lib/season";
+import { documentRequests, documentsForId, scopeHousehold } from "@/lib/season";
 import type { ReturnDesk } from "@/lib/return-desk";
 import type { TeamReturn, Workflow } from "@/lib/return-workflow";
 import { nextStage, sendBackTarget } from "@/lib/return-workflow";
@@ -30,9 +31,14 @@ export function isOrganizerItem(body: string, title: string): boolean {
   return body === title || body.startsWith(`Organizer: ${title}.`);
 }
 
-export function requestsFor(type: string, desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">, catalog?: CatalogLists) {
-  if (desk?.intakeAnswered) return documentsForId(type, catalog);
-  return isTaxpayerType(type) ? documentRequests(type) : [];
+export function requestsFor(
+  type: string,
+  desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">,
+  catalog?: CatalogLists,
+  profile?: Pick<Profile, "taxpayerType" | "spouseName">,
+) {
+  const base = desk?.intakeAnswered ? documentsForId(type, catalog) : isTaxpayerType(type) ? documentRequests(type) : [];
+  return scopeHousehold(base, profile ?? (isTaxpayerType(type) ? { taxpayerType: type, spouseName: "" } : null), desk?.filingNeeds ?? []);
 }
 
 export function intakeBlocker(
@@ -41,8 +47,9 @@ export function intakeBlocker(
   desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">,
   until = "preparation",
   catalog?: CatalogLists,
+  profile?: Pick<Profile, "taxpayerType" | "spouseName">,
 ): string | null {
-  const required = requestsFor(type, desk, catalog).filter((item) => item.required);
+  const required = requestsFor(type, desk, catalog, profile).filter((item) => item.required);
   for (const request of required) {
     const thread = threads.find((item) => isOrganizerItem(item.root.body, request.title));
     const state = thread?.latest.requestState;
@@ -53,8 +60,8 @@ export function intakeBlocker(
   return null;
 }
 
-export function missingOrganizer(type: string, threads: RequestThread[], desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">, catalog?: CatalogLists): string[] {
-  return requestsFor(type, desk, catalog)
+export function missingOrganizer(type: string, threads: RequestThread[], desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">, catalog?: CatalogLists, profile?: Pick<Profile, "taxpayerType" | "spouseName">): string[] {
+  return requestsFor(type, desk, catalog, profile)
     .filter((request) => request.required && !threads.some((thread) => isOrganizerItem(thread.root.body, request.title)))
     .map((request) => request.title);
 }
@@ -73,9 +80,10 @@ export function advanceBlocker(input: GateInput): string | null {
       if (!workflow.desk.intakeAnswered) return "Choose the filing type before collecting documents.";
       return null;
     case "documents": {
-      const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, "preparation", input.catalog);
+      const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, "preparation", input.catalog, profile);
       if (intake) return intake;
-      if (!signatures.some((item) => item.kind === "engagement")) return "The engagement letter is not signed.";
+      const forms = intakeFormGap(profile, signatures, input.letter);
+      if (forms) return forms;
       if (!invoice || (invoice.status !== "sent" && invoice.status !== "paid" && invoice.status !== "waived")) {
         return "Send, pay, or waive the invoice before preparation.";
       }

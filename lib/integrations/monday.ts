@@ -79,6 +79,41 @@ export async function listMondayColumns(boardId: string): Promise<MondayColumn[]
   return data.boards?.[0]?.columns ?? [];
 }
 
+export async function findMondayItem(boardId: string, name: string): Promise<string | null> {
+  try {
+    const data = await mondayQuery<{ items_page_by_column_values?: { items?: { id?: string; name?: string }[] } }>(
+      "query ($board: ID!, $name: String!) { items_page_by_column_values(board_id: $board, limit: 5, columns: [{column_id: \"name\", column_values: [$name]}]) { items { id name } } }",
+      { board: boardId, name },
+    );
+    const match = data.items_page_by_column_values?.items?.find((item) => item.name === name && item.id);
+    return match?.id ? String(match.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function exportMondayBoard(boardId: string): Promise<{ id: string; name: string; columns: { id: string; text: string }[] }[]> {
+  const rows: { id: string; name: string; columns: { id: string; text: string }[] }[] = [];
+  let cursor: string | null = null;
+  do {
+    const data: { boards?: { items_page?: { cursor?: string | null; items?: { id?: string; name?: string; column_values?: { id?: string; text?: string | null }[] }[] } }[] } = await mondayQuery(
+      "query ($ids: [ID!], $cursor: String) { boards(ids: $ids) { items_page(limit: 200, cursor: $cursor) { cursor items { id name column_values { id text } } } } }",
+      { ids: [boardId], cursor },
+    );
+    const page: { cursor?: string | null; items?: { id?: string; name?: string; column_values?: { id?: string; text?: string | null }[] }[] } | undefined = data.boards?.[0]?.items_page;
+    for (const item of page?.items ?? []) {
+      if (!item.id) continue;
+      rows.push({
+        id: String(item.id),
+        name: item.name ?? "",
+        columns: (item.column_values ?? []).map((column) => ({ id: column.id ?? "", text: column.text ?? "" })),
+      });
+    }
+    cursor = page?.cursor ?? null;
+  } while (cursor && rows.length < 2000);
+  return rows;
+}
+
 export async function createMondayItem(boardId: string, name: string, columnValues: Record<string, unknown>): Promise<string> {
   const data = await mondayQuery<{ create_item?: { id?: string } }>(
     "mutation ($board: ID!, $name: String!, $values: JSON!) { create_item(board_id: $board, item_name: $name, column_values: $values) { id } }",

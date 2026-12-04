@@ -6,7 +6,7 @@ export type MondayConfig = {
   columns: Partial<Record<MondayField, MappedColumn>>;
 };
 
-export type GoogleConfig = { rootFolderId: string; rootFolderName: string };
+export type GoogleConfig = { rootFolderId: string; rootFolderName: string; backupFolderId: string };
 export type QuickBooksConfig = { realmId: string; itemId: string; itemName: string };
 
 function record(value: unknown): Record<string, unknown> {
@@ -40,6 +40,7 @@ export function readGoogleConfig(value: unknown): GoogleConfig {
   return {
     rootFolderId: typeof row.rootFolderId === "string" ? row.rootFolderId : "",
     rootFolderName: typeof row.rootFolderName === "string" ? row.rootFolderName : "",
+    backupFolderId: typeof row.backupFolderId === "string" ? row.backupFolderId : "",
   };
 }
 

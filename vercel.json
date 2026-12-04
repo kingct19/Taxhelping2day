@@ -1,3 +1,7 @@
 {
-  "crons": [{ "path": "/api/cron/automations", "schedule": "0 13 * * *" }]
+  "crons": [
+    { "path": "/api/cron/automations", "schedule": "0 13 * * *" },
+    { "path": "/api/cron/backups?slot=night", "schedule": "0 6 * * *" },
+    { "path": "/api/cron/backups?slot=noon", "schedule": "0 18 * * *" }
+  ]
 }

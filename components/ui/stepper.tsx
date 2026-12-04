@@ -1020,7 +1020,7 @@ function StepperTrigger({
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         "data-[state=active]:text-foreground",
         "data-[state=completed]:text-foreground",
-        "data-[state=error]:text-destructive",
+        "data-[state=error]:text-rose-900 dark:data-[state=error]:text-rose-200",
         orientation === "horizontal" && "w-full flex-col items-center text-center",
         orientation === "vertical" && "justify-start",
         className
@@ -1103,7 +1103,7 @@ function StepperIndicator({
           "group-hover:border-foreground/30",
           "group-data-[state=active]:border-primary group-data-[state=active]:bg-primary group-data-[state=active]:text-primary-foreground group-data-[state=active]:shadow-md",
           "group-data-[state=completed]:border-primary group-data-[state=completed]:bg-primary group-data-[state=completed]:text-primary-foreground",
-          "group-data-[state=error]:border-destructive group-data-[state=error]:bg-destructive group-data-[state=error]:text-destructive-foreground",
+          "group-data-[state=error]:border-rose-700/20 group-data-[state=error]:bg-rose-500/15 group-data-[state=error]:text-rose-900 dark:group-data-[state=error]:border-rose-300/25 dark:group-data-[state=error]:bg-rose-400/20 dark:group-data-[state=error]:text-rose-100",
           "group-data-[position=previous]:text-foreground",
           "[transition-delay:var(--stepper-separator-delay)] motion-reduce:[transition-delay:0ms]",
           "[&>svg]:size-3.5 [&>svg]:shrink-0 sm:[&>svg]:size-4",

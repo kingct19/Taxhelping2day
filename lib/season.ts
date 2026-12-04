@@ -1,5 +1,6 @@
 import type { FilingNeed, IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
+import { intakeFormsComplete } from "@/lib/intake-forms";
 import { clientOwes, type RequestThread } from "@/lib/request-thread";
 import { filingTypesOf, isTaxpayerType, type DocumentKind, type DocumentRecord, type Profile, type SignatureRecord, type TaxpayerType } from "@/lib/types";
 
@@ -16,7 +17,21 @@ export type DocumentRequest = {
 const photoId: DocumentRequest = {
   kind: "photo_id",
   title: "Photo ID",
-  detail: "A current identification card, so we know who we are preparing for.",
+  detail: "The taxpayer's current driver's license or state ID.",
+  required: true,
+};
+
+const socialSecurity: DocumentRequest = {
+  kind: "other",
+  title: "Social Security cards",
+  detail: "A Social Security card for every person in the household.",
+  required: true,
+};
+
+const spouseLicense: DocumentRequest = {
+  kind: "photo_id",
+  title: "Spouse driver's license",
+  detail: "The spouse's current driver's license or state ID. Asked only when the return has a spouse.",
   required: true,
 };
 
@@ -45,6 +60,8 @@ function scopedDocumentRequests(type: TaxpayerType, needs: FilingNeed[]): Docume
       }
       add("self_employment", extraRequest("Self-employment records", "Income and expenses for the work you run yourself."));
       add("rental", extraRequest("Rental records", "Rent received and the expenses for each property."));
+      add("farm", extraRequest("Farm records", "Farm income and expenses for the year."));
+      add("k1", { kind: "other", title: "Schedule K-1s", detail: "Every Schedule K-1 received for the year.", required: true });
       add("mortgage", extraRequest("Mortgage interest", "Form 1098 or the lender's year-end statement."));
       add("dependents", extraRequest("Dependent information", "Records for the people you claim."));
       break;
@@ -62,7 +79,23 @@ function scopedDocumentRequests(type: TaxpayerType, needs: FilingNeed[]): Docume
       return exhaustive;
     }
   }
-  return [photoId, priorReturn, ...extras];
+  const identity = type === "individual" ? [photoId, socialSecurity, priorReturn] : [photoId, priorReturn];
+  return [...identity, ...extras];
+}
+
+export function scopeHousehold(
+  requests: DocumentRequest[],
+  profile: Pick<Profile, "taxpayerType" | "spouseName"> | null | undefined,
+  needs: readonly string[] = [],
+): DocumentRequest[] {
+  if (!profile || profile.taxpayerType !== "individual") return requests;
+  const spouse = profile.spouseName.trim().length > 0;
+  return requests.flatMap((request) => {
+    if (request.title === spouseLicense.title && !spouse) return [];
+    if (request.title === "Farm records" && !needs.includes("farm")) return [];
+    if (request.title === "Schedule K-1s" && !needs.includes("k1")) return [];
+    return [{ ...request }];
+  });
 }
 
 export function standardDocuments(type: TaxpayerType): DocumentRequest[] {
@@ -70,9 +103,13 @@ export function standardDocuments(type: TaxpayerType): DocumentRequest[] {
     case "individual":
       return [
         photoId,
+        socialSecurity,
+        spouseLicense,
         priorReturn,
         { kind: "w2", title: "W-2s", detail: "Every wage statement from a job. Skip this if there were no wages.", required: false },
         { kind: "1099", title: "1099s", detail: "Interest, dividends, retirement, and contract income, if any.", required: false },
+        { kind: "other", title: "Farm records", detail: "Farm income and expenses. Asked only when this return includes farm activity.", required: false },
+        { kind: "other", title: "Schedule K-1s", detail: "Every Schedule K-1 received for the year. Asked only when this return includes a K-1.", required: false },
       ];
     case "business":
       return [
@@ -141,6 +178,7 @@ export function documentRequests(type: TaxpayerType, needs?: FilingNeed[]): Docu
     case "individual":
       return [
         photoId,
+        socialSecurity,
         priorReturn,
         {
           kind: "w2",
@@ -234,16 +272,20 @@ export function seasonFor(
 ): SeasonStage {
   if (!profile.name || !profile.address || !profile.taxIdLast4) return "profile";
   if (!intake.answered) return "scope";
-  const signed = signatures.some((signature) => signature.kind === "engagement");
-  const requests = scope
-    ? intake.answered
-      ? documentsForId(scope.filingTypeId, catalog)
-      : isTaxpayerType(scope.filingTypeId)
-        ? documentRequests(scope.filingTypeId)
-        : documentRequests(profile.taxpayerType)
-    : intake.answered
-      ? documentsForIds(filingTypesOf(profile), catalog)
-      : documentRequests(profile.taxpayerType);
+  const signed = intakeFormsComplete(profile, signatures);
+  const requests = scopeHousehold(
+    scope
+      ? intake.answered
+        ? documentsForId(scope.filingTypeId, catalog)
+        : isTaxpayerType(scope.filingTypeId)
+          ? documentRequests(scope.filingTypeId)
+          : documentRequests(profile.taxpayerType)
+      : intake.answered
+        ? documentsForIds(filingTypesOf(profile), catalog)
+        : documentRequests(profile.taxpayerType),
+    profile,
+    intake.needs,
+  );
   const missing = scope ? returnStillNeedsDocuments(requests, documents, scope.threads) : missingRequests(requests, documents);
   if (!signed) return "letter";
   if (missing) return "documents";
@@ -301,7 +343,7 @@ export function seasonDetail(stage: SeasonStage): string {
     case "documents":
       return "Upload the records for what you are filing. The firm reviews them after the intake forms are signed.";
     case "letter":
-      return "Sign the engagement letter before you send documents. It names the work and the fee. A power of attorney is separate, and only when the firm asks for it.";
+      return "Finish the data form, credit and bank authorization, engagement letter, and each required power of attorney before you send documents.";
     case "ready":
       return "The letter is signed and the records are in. Preparation can start.";
     default: {
@@ -350,7 +392,11 @@ export function seasonHref(stage: SeasonStage): string {
 }
 
 export function missingRequired(profile: Profile, documents: DocumentRecord[], intake: IntakeAnswers = emptyIntake(), catalog?: CatalogLists): string[] {
-  const requests = intake.answered ? documentsForIds(filingTypesOf(profile), catalog) : documentRequests(profile.taxpayerType);
+  const requests = scopeHousehold(
+    intake.answered ? documentsForIds(filingTypesOf(profile), catalog) : documentRequests(profile.taxpayerType),
+    profile,
+    intake.needs,
+  );
   const remaining = new Map<DocumentKind, number>();
   for (const document of documents) remaining.set(document.kind, (remaining.get(document.kind) ?? 0) + 1);
   return requests.filter((request) => {

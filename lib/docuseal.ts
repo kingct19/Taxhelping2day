@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { runDocumentsReady } from "@/lib/automation-run";
-import { syncSignature } from "@/lib/integrations/sync";
+import { draftEngagementInvoice, syncSignature } from "@/lib/integrations/sync";
 import { localPacketDb } from "@/lib/signing-local";
 import { getStore } from "@/lib/store";
 
@@ -158,6 +158,7 @@ export async function syncSubmission(submissionId: number) {
           bytes: engagementPdf,
         });
         await syncSignature(signed.id);
+        await draftEngagementInvoice(taxReturn.id);
         await store.addMessage({
           profileId: taxReturn.profileId,
           returnId: taxReturn.id,

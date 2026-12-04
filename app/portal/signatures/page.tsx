@@ -1,6 +1,7 @@
 import { SignaturesBoard } from "@/components/portal/signatures-board";
 import { requireProfile } from "@/lib/auth";
-import { pickReturn, showPoa } from "@/lib/client-home";
+import { pickReturn } from "@/lib/client-home";
+import { poaKind, requiredPoaParties, signedKind } from "@/lib/intake-forms";
 import { packetDb, refreshProfileLetters } from "@/lib/docuseal";
 import { engagementLetter, engagementLetterTitle } from "@/lib/engagement-letter";
 import { signatureSections } from "@/lib/portal-signatures";
@@ -22,9 +23,8 @@ export default async function SignaturesPage() {
   const profile = await requireProfile("client");
   await refreshProfileLetters(profile.id);
   const store = getStore();
-  const [signatures, messages, returns, authorizations] = await Promise.all([
+  const [signatures, returns, authorizations] = await Promise.all([
     store.listSignatures(profile.id),
-    store.listMessages(profile.id),
     store.listTeamReturns(),
     store.listAuthorizations(),
   ]);
@@ -33,11 +33,17 @@ export default async function SignaturesPage() {
   const letter = await engagementLetter(mine.map((item) => item.id));
   const engagement = signatures.find((item) => item.kind === "engagement") ?? null;
   const poa = signatures.find((item) => item.kind === "poa") ?? null;
+  const bank = signedKind(signatures, "bank");
   const rows = current ? authorizations.filter((item) => item.returnId === current.id && item.returnVersion === current.returnVersion) : [];
   const needed = rows.filter((item) => item.status === "needed");
   const signedAuth = rows.filter((item) => item.status === "signed");
-  const poaVisible = showPoa(messages, signatures);
-  const poaReady = Boolean(profile.name && profile.address && profile.taxIdLast4 && profile.taxYears?.trim());
+  const poaParties = requiredPoaParties(profile).map((party) => ({
+    party,
+    signed: signedKind(signatures, poaKind(party)),
+    ready: Boolean(profile.name && profile.address && profile.taxIdLast4 && profile.taxYears?.trim() && (party !== "spouse" || profile.spouseName.trim())),
+  }));
+  const poaVisible = poaParties.some((item) => !item.signed);
+  const poaReady = poaParties.some((item) => !item.signed && item.ready);
   const db = packetDb();
   const packets = db && mine.length
     ? await db.from("signing_packets").select("id,return_id,status,files,template_ref").in("return_id", mine.map((item) => item.id))
@@ -65,7 +71,7 @@ export default async function SignaturesPage() {
     neededAuthorizationCount: needed.length,
     signedAuthorizationCount: signedAuth.length,
     poaVisible,
-    hasPoa: Boolean(poa),
+    hasPoa: poaParties.every((item) => item.signed),
     poaReady,
     openPacketCount: openPackets.length,
     donePacketCount: donePackets.length,
@@ -82,7 +88,6 @@ export default async function SignaturesPage() {
 
   return (
     <SignaturesBoard
-      sections={sections}
       openLetter={openLetter}
       finishedLetter={finishedLetter}
       engagement={engagement}
@@ -107,6 +112,15 @@ export default async function SignaturesPage() {
         })),
       )}
       poa={poa}
+      bank={bank}
+      poaParties={poaParties}
+      showIntake
+      sections={{
+        ...sections,
+        ready: sections.ready || !bank || poaParties.some((item) => !item.signed),
+        completed: sections.completed || Boolean(bank) || poaParties.some((item) => item.signed),
+        empty: false,
+      }}
     />
   );
 }

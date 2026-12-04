@@ -15,7 +15,7 @@ export async function googleAuthorizeUrl(origin: string): Promise<string> {
   url.searchParams.set("client_id", process.env.GOOGLE_CLIENT_ID ?? "");
   url.searchParams.set("redirect_uri", redirectUri(origin, "google"));
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", "https://www.googleapis.com/auth/drive.file");
+  url.searchParams.set("scope", "https://www.googleapis.com/auth/drive");
   url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "consent");
   url.searchParams.set("state", state);
@@ -45,7 +45,7 @@ export async function finishGoogle(origin: string, code: string, state: string):
   await writeConnection(connection);
   if (!previous.rootFolderId) {
     const folder = await createDriveFolder(null, rootName);
-    connection.config = { rootFolderId: folder.id, rootFolderName: folder.name };
+    connection.config = { rootFolderId: folder.id, rootFolderName: folder.name, backupFolderId: previous.backupFolderId };
     connection.accountLabel = folder.name;
     connection.updatedAt = new Date().toISOString();
     await writeConnection(connection);
@@ -74,6 +74,60 @@ export async function createDriveFolder(parentId: string | null, name: string): 
     throw new Error(typeof body.error?.message === "string" ? body.error.message : "Google Drive could not create the folder.");
   }
   return { id: body.id, name: typeof body.name === "string" ? body.name : name };
+}
+
+export async function findDriveFolder(parentId: string, name: string): Promise<{ id: string; name: string } | null> {
+  const access = await driveAccess();
+  const escaped = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const query = `name = '${escaped}' and mimeType = '${driveFolder}' and '${parentId}' in parents and trashed = false`;
+  const url = new URL("https://www.googleapis.com/drive/v3/files");
+  url.searchParams.set("q", query);
+  url.searchParams.set("fields", "files(id,name)");
+  url.searchParams.set("pageSize", "5");
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${access}` } });
+  const body = await response.json() as { files?: { id?: string; name?: string }[]; error?: { message?: string } };
+  if (!response.ok) return null;
+  const match = body.files?.find((file) => file.name === name && file.id);
+  if (!match?.id) return null;
+  return { id: match.id, name: match.name ?? name };
+}
+
+export type DriveChild = { id: string; name: string; folder: boolean };
+
+export async function listDriveChildren(parentId: string): Promise<DriveChild[]> {
+  const access = await driveAccess();
+  const children: DriveChild[] = [];
+  let pageToken = "";
+  do {
+    const url = new URL("https://www.googleapis.com/drive/v3/files");
+    url.searchParams.set("q", `'${parentId}' in parents and trashed = false`);
+    url.searchParams.set("fields", "nextPageToken,files(id,name,mimeType)");
+    url.searchParams.set("pageSize", "100");
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${access}` } });
+    const body = await response.json() as { nextPageToken?: string; files?: { id?: string; name?: string; mimeType?: string }[]; error?: { message?: string } };
+    if (!response.ok) throw new Error(body.error?.message || "Google Drive could not list the folder.");
+    for (const file of body.files ?? []) {
+      if (!file.id || !file.name) continue;
+      children.push({ id: file.id, name: file.name, folder: file.mimeType === driveFolder });
+    }
+    pageToken = body.nextPageToken ?? "";
+  } while (pageToken && children.length < 500);
+  return children;
+}
+
+export async function copyDriveFile(fileId: string, parentId: string, name: string): Promise<string> {
+  const access = await driveAccess();
+  const response = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}/copy`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name, parents: [parentId] }),
+  });
+  const body = await response.json() as { id?: unknown; error?: { message?: unknown } };
+  if (!response.ok || typeof body.id !== "string") {
+    throw new Error(typeof body.error?.message === "string" ? body.error.message : "Google Drive could not copy the file.");
+  }
+  return body.id;
 }
 
 export async function uploadDriveFile(parentId: string, name: string, contentType: string, bytes: Buffer): Promise<string> {

@@ -11,7 +11,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const desk = await loadIntegrationDesk(staff.staffRank === "owner", query.error ?? null);
 
   return (
-    <SettingsFrame layout="page" title="Integrations" description="Connect the portal with the tools the firm already uses to file client folders, update the board, and send invoices.">
+      <SettingsFrame layout="page" title="Integrations" description="Connect the portal with the tools the firm already uses to file client folders, update the board, and send invoices.">
       <IntegrationsDesk desk={desk} />
     </SettingsFrame>
   );

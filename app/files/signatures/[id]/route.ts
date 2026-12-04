@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireProfile } from "@/lib/auth";
+import { signatureDownloadName } from "@/lib/return-documents";
 import { getStore } from "@/lib/store";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -10,7 +11,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return new NextResponse("Not found", { status: 404 });
   }
   const preview = new URL(request.url).searchParams.get("preview") === "1";
-  const name = file.record.kind === "poa" ? "form-2848.pdf" : "engagement-letter.pdf";
+  const name = signatureDownloadName(file.record.kind);
   return new NextResponse(new Uint8Array(file.bytes), {
     headers: {
       "Content-Type": "application/pdf",

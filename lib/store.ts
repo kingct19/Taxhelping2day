@@ -67,8 +67,9 @@ import type {
 } from "@/lib/types";
 import { defaultFilingCatalog, parseFilingCatalog, type FilingCatalog } from "@/lib/filing-catalog";
 import { defaultOfficeHours, parseOfficeHours, type OfficeHours } from "@/lib/office-hours";
+import { parseNotificationPrefs, type NotificationMail, type NotificationMailChannel, type NotificationMailStatus, type NotificationPrefs } from "@/lib/notification-prefs";
 import { defaultSignInMethods, parseSignInMethods, readableSignInMethods, signInMethodsError, type SignInMethods } from "@/lib/sign-in-methods";
-import { orderedFilingTypes, taskKinds } from "@/lib/types";
+import { normalizeFiling, orderedFilingTypes, taskKinds } from "@/lib/types";
 
 type StoredProfile = Profile & { taxIdEncrypted: string | null };
 
@@ -99,6 +100,8 @@ type Database = {
   filingCatalog?: FilingCatalog;
   officeHours?: OfficeHours;
   signInMethods?: SignInMethods;
+  notificationPrefs?: Record<string, NotificationPrefs>;
+  notificationMail?: NotificationMail[];
   tags: FirmTag[];
   returnTags: ReturnTag[];
   automations: Automation[];
@@ -208,6 +211,21 @@ export type Store = {
   recordAutomationFire(automationId: string, returnId: string, triggerKey: string): Promise<void>;
   stampStageEntered(id: string): Promise<string>;
   markPortalAccepted(profileId: string): Promise<boolean>;
+  getNotificationPrefs(profileId: string): Promise<NotificationPrefs>;
+  saveNotificationPrefs(profileId: string, prefs: NotificationPrefs): Promise<void>;
+  enqueueNotification(input: {
+    profileId: string;
+    event: NotificationMail["event"];
+    subject: string;
+    body: string;
+    dedupeKey: string;
+    channel: NotificationMailChannel;
+    status: NotificationMailStatus;
+  }): Promise<boolean>;
+  listNotificationMail(statuses: NotificationMailStatus[]): Promise<NotificationMail[]>;
+  listAppNotices(profileId: string): Promise<NotificationMail[]>;
+  markNotificationSent(id: string): Promise<void>;
+  markMentioned(profileId: string): Promise<void>;
 };
 
 const dataDir = path.join(process.cwd(), "data");
@@ -215,7 +233,7 @@ const dbPath = path.join(dataDir, "db.json");
 
 function emptyDb(): Database {
   const tables = readAutomationTables(undefined);
-  return { returns: [], profiles: [], documents: [], signatures: [], messages: [], conversations: [], tokens: [], identityNotes: [], tasks: [], staffAllowlist: [], filings: [], authorizations: [], invoices: [], filingCatalog: defaultFilingCatalog(), ...tables };
+  return { returns: [], profiles: [], documents: [], signatures: [], messages: [], conversations: [], tokens: [], identityNotes: [], tasks: [], staffAllowlist: [], filings: [], authorizations: [], invoices: [], filingCatalog: defaultFilingCatalog(), notificationPrefs: {}, notificationMail: [], ...tables };
 }
 
 function readDb(raw: string): Database {
@@ -238,6 +256,8 @@ function readDb(raw: string): Database {
     ...readAutomationTables(parsed),
     officeHours: parseOfficeHours(parsed.officeHours) ?? undefined,
     signInMethods: parseSignInMethods(parsed.signInMethods) ?? undefined,
+    notificationPrefs: parsed.notificationPrefs ?? {},
+    notificationMail: parsed.notificationMail ?? [],
   };
 }
 
@@ -702,11 +722,11 @@ const localStore: Store = {
     return publicMessage(message);
   },
   async listFilings(returnId) {
-    return withDb(false, (db) => db.filings.filter((item) => !returnId || item.returnId === returnId));
+    return withDb(false, (db) => db.filings.filter((item) => !returnId || item.returnId === returnId).map((item) => normalizeFiling(item)));
   },
   async saveFiling(input) {
     const region = input.jurisdiction === "federal" ? "" : input.region.trim().toUpperCase();
-    const record = { ...input, region, id: randomUUID(), updatedAt: new Date().toISOString() };
+    const record = normalizeFiling({ ...input, region, id: randomUUID(), updatedAt: new Date().toISOString() });
     return withDb(true, (db) => {
       const existing = db.filings.find((item) => item.returnId === input.returnId && item.jurisdiction === input.jurisdiction && item.region.toLowerCase() === region.toLowerCase());
       if (existing) {
@@ -985,6 +1005,59 @@ const localStore: Store = {
       if (!profile || profile.portalAcceptedAt) return false;
       profile.portalAcceptedAt = new Date().toISOString();
       return true;
+    });
+  },
+  async getNotificationPrefs(profileId) {
+    return withDb(false, (db) => parseNotificationPrefs(db.notificationPrefs?.[profileId]));
+  },
+  async saveNotificationPrefs(profileId, prefs) {
+    await withDb(true, (db) => {
+      db.notificationPrefs = { ...db.notificationPrefs, [profileId]: parseNotificationPrefs(prefs) };
+    });
+  },
+  async enqueueNotification(input) {
+    return withDb(true, (db) => {
+      const mail = db.notificationMail ?? [];
+      db.notificationMail = mail;
+      if (input.dedupeKey && mail.some((item) => item.profileId === input.profileId && item.channel === input.channel && item.dedupeKey === input.dedupeKey)) return false;
+      const now = new Date().toISOString();
+      mail.push({
+        id: randomUUID(),
+        profileId: input.profileId,
+        event: input.event,
+        subject: input.subject,
+        body: input.body,
+        dedupeKey: input.dedupeKey,
+        status: input.status,
+        channel: input.channel,
+        createdAt: now,
+        sentAt: input.status === "sent" ? now : null,
+      });
+      return true;
+    });
+  },
+  async listNotificationMail(statuses) {
+    return withDb(false, (db) => (db.notificationMail ?? []).filter((item) => statuses.includes(item.status)));
+  },
+  async listAppNotices(profileId) {
+    return withDb(false, (db) => (db.notificationMail ?? [])
+      .filter((item) => item.profileId === profileId && item.channel === "app")
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, 12));
+  },
+  async markNotificationSent(id) {
+    await withDb(true, (db) => {
+      const mail = (db.notificationMail ?? []).find((item) => item.id === id);
+      if (!mail) return;
+      mail.status = "sent";
+      mail.sentAt = new Date().toISOString();
+    });
+  },
+  async markMentioned(profileId) {
+    await withDb(true, (db) => {
+      for (const conversation of db.conversations) {
+        if (conversation.profileId === profileId) conversation.mentioned = true;
+      }
     });
   },
 };
@@ -1492,12 +1565,12 @@ function supabaseStore(client: SupabaseClient): Store {
       const rows: FilingRecord[] = [];
       for (let offset = 0; ; offset += 500) {
         let query = client.from("filing_ledgers")
-          .select("id, returnId:return_id, jurisdiction, region, status, note, updatedAt:updated_at")
+          .select("id, returnId:return_id, jurisdiction, region, status, note, rejectionCode:rejection_code, rejectionOwner:rejection_owner, updatedAt:updated_at")
           .order("id").range(offset, offset + 499);
         if (returnId) query = query.eq("return_id", returnId);
         const { data, error } = await query;
         if (error) throw new Error(error.message);
-        rows.push(...(data as FilingRecord[]));
+        rows.push(...(data as FilingRecord[]).map((row) => normalizeFiling(row)));
         if (data.length < 500) return rows;
       }
     },
@@ -1505,10 +1578,13 @@ function supabaseStore(client: SupabaseClient): Store {
       const region = input.jurisdiction === "federal" ? "" : input.region.trim().toUpperCase();
       const { data, error } = await client.from("filing_ledgers").upsert({
         return_id: input.returnId, jurisdiction: input.jurisdiction, region,
-        status: input.status, note: input.note, updated_at: new Date().toISOString(),
-      }, { onConflict: "return_id,jurisdiction,region" }).select("id, returnId:return_id, jurisdiction, region, status, note, updatedAt:updated_at").single();
+        status: input.status, note: input.note,
+        rejection_code: input.rejectionCode,
+        rejection_owner: input.rejectionOwner,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "return_id,jurisdiction,region" }).select("id, returnId:return_id, jurisdiction, region, status, note, rejectionCode:rejection_code, rejectionOwner:rejection_owner, updatedAt:updated_at").single();
       if (error) throw new Error(error.message);
-      return data as FilingRecord;
+      return normalizeFiling(data as FilingRecord);
     },
     async listAuthorizations(returnId) {
       const rows: EfileAuthorization[] = [];
@@ -1811,6 +1887,62 @@ function supabaseStore(client: SupabaseClient): Store {
       const { data, error } = await client.from("profiles").update({ portal_accepted_at: at }).eq("id", profileId).is("portal_accepted_at", null).select("id");
       if (error) throw new Error(error.message);
       return data.length === 1;
+    },
+    async getNotificationPrefs(profileId) {
+      const { data, error } = await client.from("notification_preferences").select("prefs").eq("profile_id", profileId).maybeSingle();
+      if (error) {
+        if (error.code === "PGRST205" || error.code === "42P01") return parseNotificationPrefs(null);
+        throw new Error(error.message);
+      }
+      return parseNotificationPrefs(data?.prefs);
+    },
+    async saveNotificationPrefs(profileId, prefs) {
+      const parsed = parseNotificationPrefs(prefs);
+      const { error } = await client.from("notification_preferences").upsert({ profile_id: profileId, prefs: parsed, updated_at: new Date().toISOString() });
+      if (error) throw new Error(error.code === "PGRST205" || error.code === "42P01" ? "Apply the latest database migration, then save these notifications again." : error.message);
+    },
+    async enqueueNotification(input) {
+      const now = new Date().toISOString();
+      const { error } = await client.from("notification_mail").insert({
+        profile_id: input.profileId,
+        event: input.event,
+        subject: input.subject,
+        body: input.body,
+        dedupe_key: input.dedupeKey,
+        status: input.status,
+        channel: input.channel,
+        sent_at: input.status === "sent" ? now : null,
+      });
+      if (error?.code === "23505") return false;
+      if (error) {
+        if (error.code === "PGRST205" || error.code === "42P01") return false;
+        throw new Error(error.message);
+      }
+      return true;
+    },
+    async listNotificationMail(statuses) {
+      const { data, error } = await client.from("notification_mail").select("id, profileId:profile_id, event, subject, body, dedupeKey:dedupe_key, status, channel, createdAt:created_at, sentAt:sent_at").in("status", statuses).order("created_at").limit(100);
+      if (error) {
+        if (error.code === "PGRST205" || error.code === "42P01") return [];
+        throw new Error(error.message);
+      }
+      return (data ?? []) as NotificationMail[];
+    },
+    async listAppNotices(profileId) {
+      const { data, error } = await client.from("notification_mail").select("id, profileId:profile_id, event, subject, body, dedupeKey:dedupe_key, status, channel, createdAt:created_at, sentAt:sent_at").eq("profile_id", profileId).eq("channel", "app").order("created_at", { ascending: false }).limit(12);
+      if (error) {
+        if (error.code === "PGRST205" || error.code === "42P01") return [];
+        throw new Error(error.message);
+      }
+      return (data ?? []) as NotificationMail[];
+    },
+    async markNotificationSent(id) {
+      const { error } = await client.from("notification_mail").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", id);
+      if (error) throw new Error(error.message);
+    },
+    async markMentioned(profileId) {
+      const { error } = await client.from("conversations").update({ mentioned: true }).eq("profile_id", profileId);
+      if (error) throw new Error(error.message);
     },
   };
 }

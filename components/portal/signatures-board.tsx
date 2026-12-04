@@ -1,7 +1,9 @@
 import { EfilePanel } from "@/components/efile-panel";
 import { LetterTrail, letterPhaseLabel } from "@/components/letter-trail";
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
+import { BankPanel } from "@/components/portal/bank-panel";
 import { PoaPanel } from "@/components/portal/poa-panel";
+import type { PoaParty } from "@/lib/intake-forms";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { signerLabel } from "@/lib/next-action";
@@ -43,6 +45,9 @@ export function SignaturesBoard({
   signedAuthorizations,
   doneFiles,
   poa,
+  bank = null,
+  poaParties = [],
+  showIntake = false,
 }: {
   sections: SignatureSections;
   openLetter: BoardLetter | null;
@@ -55,6 +60,9 @@ export function SignaturesBoard({
   signedAuthorizations: EfileAuthorization[];
   doneFiles: DoneFile[];
   poa: SignatureRecord | null;
+  bank?: SignatureRecord | null;
+  poaParties?: { party: PoaParty; signed: SignatureRecord | null; ready: boolean }[];
+  showIntake?: boolean;
 }) {
   return (
     <div className="grid gap-5">
@@ -94,7 +102,10 @@ export function SignaturesBoard({
           {efile ? (
             <EfilePanel mode="client" profileId={efile.profileId} returnId={efile.returnId} returnVersion={efile.returnVersion} authorizations={efile.authorizations} signerNames={{ taxpayer: profile.name, spouse: profile.spouseName }} />
           ) : null}
-          {readyPoa ? <PoaPanel profile={profile} signed={null} /> : null}
+          {showIntake && !bank ? <BankPanel signed={null} /> : null}
+          {showIntake
+            ? poaParties.filter((item) => item.ready && !item.signed).map((item) => <PoaPanel key={item.party} profile={profile} party={item.party} signed={null} />)
+            : readyPoa ? <PoaPanel profile={profile} signed={null} /> : null}
         </section>
       ) : null}
 
@@ -151,9 +162,14 @@ export function SignaturesBoard({
               Download {file.title} · {file.name}
             </a>
           ))}
-          {poa ? (
-            <a className="text-sm underline" href={`/files/signatures/${poa.id}`}>
-              Download signed Form 2848{poa.signedAt ? ` · ${shortDate(poa.signedAt)}` : ""}
+          {(poaParties.length > 0 ? poaParties.flatMap((item) => (item.signed ? [item.signed] : [])) : poa ? [poa] : []).map((item) => (
+            <a key={item.id} className="text-sm underline" href={`/files/signatures/${item.id}`}>
+              Download signed Form 2848{item.signedAt ? ` · ${shortDate(item.signedAt)}` : ""}
+            </a>
+          ))}
+          {bank ? (
+            <a className="text-sm underline" href={`/files/signatures/${bank.id}`}>
+              Download credit and bank authorization{bank.signedAt ? ` · ${shortDate(bank.signedAt)}` : ""}
             </a>
           ) : null}
         </section>

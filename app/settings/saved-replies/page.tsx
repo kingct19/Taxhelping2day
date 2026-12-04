@@ -1,11 +1,25 @@
-import { DeskGap } from "@/components/settings/desk-gap";
+import { EmailMessages } from "@/components/settings/email-messages";
+import { SettingsFrame } from "@/components/settings/settings-frame";
+import { requireProfile } from "@/lib/auth";
+import { defaultEmailTemplates } from "@/lib/email-templates";
+import { getIntegrations } from "@/lib/integrations/repository";
+import { readResendConfig } from "@/lib/integrations/resend";
 
-export default function SavedRepliesPage() {
+export const dynamic = "force-dynamic";
+
+export default async function SavedRepliesPage() {
+  const staff = await requireProfile("staff");
+  let templates = defaultEmailTemplates();
+  try {
+    const connection = await getIntegrations().readConnection("resend");
+    templates = readResendConfig(connection?.config).templates;
+  } catch (error) {
+    console.error(error);
+  }
+
   return (
-    <DeskGap
-      title="Saved replies"
-      description="Reusable messages."
-      detail="This desk does not keep canned replies. Write to the client from their file, or leave a note on that file."
-    />
+    <SettingsFrame layout="page" title="Saved replies" description="Choose an email and change how it reads.">
+      <EmailMessages owner={staff.staffRank === "owner"} templates={templates} />
+    </SettingsFrame>
   );
 }

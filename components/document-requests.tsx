@@ -1,4 +1,5 @@
 import { advanceRequest, remindRequest } from "@/lib/actions";
+import { firmEmailReady } from "@/lib/integrations/resend";
 import { clientOwes, requestBlockLabel, requestLabel, requestThreads, staffOwes } from "@/lib/request-thread";
 import { requestTone } from "@/lib/status-tone";
 import type { Message } from "@/lib/types";
@@ -6,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export function DocumentRequests({ messages, staff = false, readOnly = false }: { messages: Message[]; staff?: boolean; readOnly?: boolean }) {
+export async function DocumentRequests({ messages, staff = false, readOnly = false }: { messages: Message[]; staff?: boolean; readOnly?: boolean }) {
+  const canEmail = staff ? await firmEmailReady() : false;
   const threads = requestThreads(messages).filter((thread) => {
     const state = thread.latest.requestState;
     if (!state) return false;
@@ -45,7 +47,7 @@ export function DocumentRequests({ messages, staff = false, readOnly = false }: 
                 </form>
               </div>
             )}
-            {staff && clientOwes(state) && process.env.RESEND_API_KEY && process.env.EMAIL_FROM && (
+            {staff && clientOwes(state) && canEmail && (
               <form action={remindRequest.bind(null, root.profileId, latest.id)}><Button variant="outline">Email reminder</Button></form>
             )}
             {staff && staffOwes(state) && (

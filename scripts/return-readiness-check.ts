@@ -104,24 +104,28 @@ function organizer(id: string, title: string, state: Message["requestState"], do
 
 const uploaded = gate(workflow({ stage: "documents" }), [
   ...organizer("photo", "Photo ID", "responded", "file-1"),
+  ...organizer("ss", "Social Security cards", "accepted", "file-ss"),
   ...organizer("prior", "Last year's return", "open"),
 ]);
 assert.equal(getDocumentReadiness(uploaded).readiness, "needs_attention");
 
 const accepted = gate(workflow({ stage: "preparation" }), [
   ...organizer("photo", "Photo ID", "accepted", "file-1"),
+  ...organizer("ss", "Social Security cards", "accepted", "file-ss"),
   ...organizer("prior", "Last year's return", "accepted", "file-2"),
 ]);
 assert.equal(getDocumentReadiness(accepted).readiness, "complete");
 
 const correction = gate(workflow({ stage: "documents" }), [
   ...organizer("photo", "Photo ID", "replacement", "file-1"),
+  ...organizer("ss", "Social Security cards", "accepted", "file-ss"),
   ...organizer("prior", "Last year's return", "accepted", "file-2"),
 ]);
 assert.equal(getDocumentReadiness(correction).readiness, "blocked");
 
 const waived = gate(workflow({ stage: "preparation" }), [
   ...organizer("photo", "Photo ID", "waived"),
+  ...organizer("ss", "Social Security cards", "waived"),
   ...organizer("prior", "Last year's return", "waived"),
 ]);
 assert.equal(getDocumentReadiness(waived).readiness, "complete");
@@ -191,9 +195,11 @@ const federal: FilingRecord = {
   region: "",
   status: "accepted",
   note: "Accepted",
+  rejectionCode: "",
+  rejectionOwner: "",
   updatedAt: "2026-03-01T00:00:00.000Z",
 };
-const stateRejected: FilingRecord = { ...federal, id: "filing-tx", jurisdiction: "state", region: "TX", status: "rejected", note: "Reject code" };
+const stateRejected: FilingRecord = { ...federal, id: "filing-tx", jurisdiction: "state", region: "TX", status: "rejected", note: "Reject code", rejectionCode: "R0000-504-02", rejectionOwner: "internal" };
 const signedCurrent: EfileAuthorization = { ...signedOld, returnVersion: 1 };
 const filingGate = gate(workflow({ stage: "filing" }), [], { filings: [federal, stateRejected], authorizations: [signedCurrent] });
 assert.equal(getFilingReadiness(filingGate).readiness, "needs_attention");

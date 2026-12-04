@@ -107,6 +107,14 @@ export async function ClientSignatures({
         ) : (
           <p className="text-sm text-muted-foreground">Form 2848 is still open.</p>
         )}
+        {signatures.filter((item) => item.kind === "poa_spouse" || item.kind === "poa_business" || item.kind === "bank").map((item) => (
+          <SignedDownload
+            key={item.id}
+            id={item.id}
+            label={item.kind === "bank" ? "Download the credit and bank authorization" : item.kind === "poa_spouse" ? "Download the spouse Form 2848" : "Download the LLC Form 2848"}
+            signedAt={item.signedAt}
+          />
+        ))}
         <p className="text-sm text-muted-foreground">
           {identity?.attested
             ? `Identity checked${identity.attestedAt ? ` on ${shortDate(identity.attestedAt)}` : ""}.`

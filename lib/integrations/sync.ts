@@ -1,7 +1,8 @@
 import { readGoogleConfig } from "@/lib/integrations/config";
-import { createDriveFolder, googleRoot, uploadDriveFile } from "@/lib/integrations/google";
+import { createDriveFolder, findDriveFolder, googleRoot, uploadDriveFile } from "@/lib/integrations/google";
 import {
   createMondayItem,
+  findMondayItem,
   mondayConfig,
   updateMondayItem,
 } from "@/lib/integrations/monday";
@@ -25,6 +26,7 @@ import {
   infoNeededLabel,
   mondayColumnValues,
 } from "@/lib/integrations/rules";
+import { signatureDownloadName } from "@/lib/return-documents";
 import { requestThreads } from "@/lib/request-thread";
 import { getStore } from "@/lib/store";
 
@@ -47,7 +49,8 @@ export async function syncClient(profileId: string): Promise<void> {
         const repo = getIntegrations();
         const existing = await repo.findLink("monday", "item", profileId);
         if (existing) return;
-        const itemId = await createMondayItem(config.boardId, name, {});
+        const found = await findMondayItem(config.boardId, name);
+        const itemId = found ?? await createMondayItem(config.boardId, name, {});
         await repo.saveLink({ provider: "monday", purpose: "item", profileId, returnId: null, subjectId: profileId, externalId: itemId, meta: {} });
       }) : Promise.resolve(),
       drive?.rootFolderId ? attempt({ provider: "google", action: "client", profileId, returnId: null, subjectId: profileId }, async () => {
@@ -55,7 +58,9 @@ export async function syncClient(profileId: string): Promise<void> {
         const repo = getIntegrations();
         let clientFolder = await repo.findLink("google", "client-folder", profileId);
         if (!clientFolder) {
-          const created = await createDriveFolder(root.rootFolderId, folderName(profile.name || profile.email));
+          const label = folderName(profile.name || profile.email);
+          const found = await findDriveFolder(root.rootFolderId, label);
+          const created = found ?? await createDriveFolder(root.rootFolderId, label);
           clientFolder = { provider: "google", purpose: "client-folder", profileId, returnId: null, subjectId: profileId, externalId: created.id, meta: {} };
           await repo.saveLink(clientFolder);
         }
@@ -103,7 +108,7 @@ export async function syncSignature(signatureId: string): Promise<void> {
   try {
     const file = await getStore().readSignature(signatureId);
     if (!file) return;
-    const filename = file.record.kind === "poa" ? "form-2848.pdf" : "engagement-letter.pdf";
+    const filename = signatureDownloadName(file.record.kind);
     await uploadToDrive({
       profileId: file.record.profileId,
       returnId: null,
@@ -131,6 +136,7 @@ export async function syncReturn(returnId: string): Promise<void> {
       item.owner ? store.getProfile(item.owner) : Promise.resolve(null),
     ]);
     if (!profile) return;
+    await ensureYearFolder(item.profileId, returnId, item.taxYear);
     const threads = requestThreads(messages.filter((row) => row.returnId === returnId));
     const config = await mondayConfig();
     if (!config?.boardId) return;
@@ -147,7 +153,9 @@ export async function syncReturn(returnId: string): Promise<void> {
         federal: item.desk.federalDirection && item.desk.federalCents != null ? federalSignedDollars(item.desk.federalDirection, item.desk.federalCents) : null,
       });
       if (!link) {
-        const itemId = await createMondayItem(config.boardId, boardName(profile.name || profile.email), values);
+        const label = boardName(profile.name || profile.email);
+        const found = await findMondayItem(config.boardId, label);
+        const itemId = found ?? await createMondayItem(config.boardId, label, values);
         link = { provider: "monday", purpose: "item", profileId: item.profileId, returnId, subjectId: item.profileId, externalId: itemId, meta: {} };
         await repo.saveLink(link);
         return;
@@ -324,6 +332,55 @@ export async function retryAlerts(profileId: string, returnId: string, sendInvoi
   }
 }
 
+async function ensureYearFolder(profileId: string, returnId: string, taxYear: number | null): Promise<string | null> {
+  const root = await googleRoot();
+  if (!root?.rootFolderId) return null;
+  await syncClient(profileId);
+  const repo = getIntegrations();
+  const existing = await repo.findLink("google", "year-folder", returnId);
+  if (existing) return existing.externalId;
+  const clientFolder = await repo.findLink("google", "client-folder", profileId);
+  const item = taxYear == null ? (await getStore().listTeamReturns()).find((row) => row.id === returnId) : null;
+  const year = taxYear ?? item?.taxYear ?? null;
+  if (!clientFolder || year == null) return null;
+  const label = String(year);
+  const found = await findDriveFolder(clientFolder.externalId, label);
+  const created = found ?? await createDriveFolder(clientFolder.externalId, label);
+  await repo.saveLink({
+    provider: "google",
+    purpose: "year-folder",
+    profileId,
+    returnId,
+    subjectId: returnId,
+    externalId: created.id,
+    meta: {},
+  });
+  return created.id;
+}
+
+export async function draftEngagementInvoice(returnId: string): Promise<void> {
+  try {
+    const store = getStore();
+    const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
+    if (!item) return;
+    const existing = (await store.listInvoices(returnId))[0];
+    if (existing) return;
+    const catalog = await store.getFilingCatalog();
+    const typeId = item.filingTypeId || item.taxpayerType;
+    const fee = catalog.types.find((type) => type.id === typeId)?.feeCents ?? null;
+    if (!fee) return;
+    await store.saveInvoice({
+      returnId,
+      amountCents: fee,
+      status: "draft",
+      instructions: "The firm reviews this invoice in QuickBooks before it is emailed.",
+    });
+    await syncInvoiceDraft(returnId);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 async function uploadToDrive(input: {
   profileId: string;
   returnId: string | null;
@@ -349,16 +406,7 @@ async function uploadToDrive(input: {
     if (slot === "data") {
       parentId = (await repo.findLink("google", "data-folder", input.profileId))?.externalId ?? null;
     } else if (input.returnId) {
-      const yearLink = await repo.findLink("google", "year-folder", input.returnId);
-      if (yearLink) parentId = yearLink.externalId;
-      else {
-        const clientFolder = await repo.findLink("google", "client-folder", input.profileId);
-        const item = (await getStore().listTeamReturns()).find((row) => row.id === input.returnId);
-        if (!clientFolder || !item) throw new Error("The client folder is not in Google Drive yet.");
-        const created = await createDriveFolder(clientFolder.externalId, String(item.taxYear));
-        await repo.saveLink({ provider: "google", purpose: "year-folder", profileId: input.profileId, returnId: input.returnId, subjectId: input.returnId, externalId: created.id, meta: {} });
-        parentId = created.id;
-      }
+      parentId = await ensureYearFolder(input.profileId, input.returnId, null);
     }
     if (!parentId) throw new Error("Google Drive has no folder for this file.");
     const fileId = await uploadDriveFile(parentId, input.filename.replace(/[\\/]/g, " ").slice(0, 180), input.contentType || "application/octet-stream", input.bytes);

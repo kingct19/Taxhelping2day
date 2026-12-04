@@ -3,7 +3,7 @@ import path from "path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { decryptText, encryptText } from "@/lib/crypto";
 
-export const providers = ["google", "monday", "quickbooks"] as const;
+export const providers = ["google", "monday", "quickbooks", "resend"] as const;
 export type Provider = (typeof providers)[number];
 
 export function isProvider(value: string): value is Provider {

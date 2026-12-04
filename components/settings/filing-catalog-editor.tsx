@@ -80,7 +80,7 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
       return;
     }
     const id = filingTypeSlug(label, types.map((type) => type.id));
-    setTypes((current) => [...current, { id, label, form: formName, retired: false, documents: [] }]);
+    setTypes((current) => [...current, { id, label, form: formName, retired: false, feeCents: null, documents: [], introduced: [] }]);
     setSelectedId(id);
     setName("");
     setForm("");
@@ -183,7 +183,7 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
         {selected ? (
           <section className="grid gap-4">
             <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]">
                 <label className="grid gap-1.5 text-sm">
                   <span className="text-xs text-muted-foreground">Name clients see</span>
                   <Input value={selected.label} onChange={(event) => updateType(selected.id, { label: event.target.value })} />
@@ -191,6 +191,25 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
                 <label className="grid gap-1.5 text-sm">
                   <span className="text-xs text-muted-foreground">Form</span>
                   <Input value={selected.form} onChange={(event) => updateType(selected.id, { form: event.target.value })} />
+                </label>
+                <label className="grid gap-1.5 text-sm">
+                  <span className="text-xs text-muted-foreground">Default fee</span>
+                  <Input
+                    key={`${selected.id}-fee`}
+                    inputMode="decimal"
+                    defaultValue={selected.feeCents == null ? "" : (selected.feeCents / 100).toFixed(2)}
+                    placeholder="Leave blank to draft by hand"
+                    onBlur={(event) => {
+                      const raw = event.target.value.trim().replace(/[$,]/g, "");
+                      if (!raw) {
+                        updateType(selected.id, { feeCents: null });
+                        return;
+                      }
+                      if (!/^\d+(\.\d{1,2})?$/.test(raw)) return;
+                      const [whole, fraction = ""] = raw.split(".");
+                      updateType(selected.id, { feeCents: Number(whole) * 100 + Number((fraction + "00").slice(0, 2)) });
+                    }}
+                  />
                 </label>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -219,7 +238,7 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
               <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
                 <div>
                   <h2 className="text-sm font-medium">Documents</h2>
-                  <p className="text-xs text-muted-foreground">Required items hold the return until the firm accepts or waives them.</p>
+                  <p className="text-xs text-muted-foreground">Required items hold the return until the firm accepts or waives them. Optional items stay on the list without holding it. A spouse ID is asked only when the return has a spouse. Farm records and Schedule K-1s are asked only when that income is on the return.</p>
                 </div>
                 <Button type="button" variant="outline" size="sm" onClick={() => addDocument(selected.id)}>
                   <PlusIcon />

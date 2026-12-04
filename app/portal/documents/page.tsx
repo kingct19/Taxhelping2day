@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { CancelReturnButton } from "@/components/portal/cancel-return-button";
+import { IncomeScopeForm } from "@/components/portal/income-scope-form";
 import { FinishedReturn } from "@/components/portal/finished-return";
 import { PaymentDue } from "@/components/portal/payment-due";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
@@ -68,7 +69,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         threads,
         attachmentIds,
         catalog,
-        intake: { answered: true as const, needs: [] },
+        intake: { answered: true as const, needs: item.desk.filingNeeds },
         returnId: item.id,
       };
       const cards = [
@@ -114,6 +115,8 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         need: cards.filter((card) => documentBucket(card.status) === "need"),
         review: cards.filter((card) => documentBucket(card.status) === "review"),
         complete: cards.filter((card) => documentBucket(card.status) === "complete"),
+        individual: item.taxpayerType === "individual",
+        needs: item.desk.filingNeeds,
       };
     });
     return { year, returns: filings };
@@ -192,10 +195,15 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             finished={finished}
             counts={{ need: needCount, review: reviewCount, complete: completeCount }}
             panels={{
-              need: needCount === 0 ? (
-                <p className="text-sm text-muted-foreground">Nothing is waiting on a file.</p>
-              ) : (
-                <RequirementCards cards={selected.need} />
+              need: (
+                <div className="grid gap-4">
+                  {selected.individual ? <IncomeScopeForm returnId={selected.id} needs={selected.needs} /> : null}
+                  {needCount === 0 ? (
+                    <p className="text-sm text-muted-foreground">Nothing is waiting on a file.</p>
+                  ) : (
+                    <RequirementCards cards={selected.need} />
+                  )}
+                </div>
               ),
               review: reviewCount === 0 ? (
                 <p className="text-sm text-muted-foreground">Nothing is with the firm right now.</p>

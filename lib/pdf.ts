@@ -2,6 +2,7 @@ import { readFile } from "fs/promises";
 import path from "path";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { firm } from "@/lib/firm";
+import type { BankMethod, PoaParty } from "@/lib/intake-forms";
 import { taxFormFor, type Profile, type SignatureKind } from "@/lib/types";
 
 const prefix = "topmostSubform[0]";
@@ -22,11 +23,24 @@ export async function buildSignedPdf(input: {
   signedAt: Date;
   ip: string;
   userAgent: string;
+  poaParty?: PoaParty;
+  spouseTaxId?: string | null;
+  bank?: { method: BankMethod; bankName: string; routing: string; account: string; accountType: "checking" | "savings" };
 }): Promise<Uint8Array> {
-  if (input.kind === "poa") {
-    return buildPoa(input);
+  switch (input.kind) {
+    case "poa":
+    case "poa_spouse":
+    case "poa_business":
+      return buildPoa(input);
+    case "bank":
+      return buildBank(input);
+    case "engagement":
+      return buildEngagement(input);
+    default: {
+      const exhaustive: never = input.kind;
+      return exhaustive;
+    }
   }
-  return buildEngagement(input);
 }
 
 async function buildEngagement(input: {
@@ -76,9 +90,64 @@ async function buildEngagement(input: {
   return pdf.save();
 }
 
+function bankMethodLabel(method: BankMethod): string {
+  switch (method) {
+    case "direct_deposit":
+      return "Direct deposit of a refund";
+    case "paper_check":
+      return "Refund by check";
+    case "balance_draft":
+      return "Draft a balance due from the account below";
+    default: {
+      const exhaustive: never = method;
+      return exhaustive;
+    }
+  }
+}
+
+async function buildBank(input: {
+  profile: Profile;
+  signaturePng: Buffer;
+  signedAt: Date;
+  ip: string;
+  userAgent: string;
+  bank?: { method: BankMethod; bankName: string; routing: string; account: string; accountType: "checking" | "savings" };
+}): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([612, 792]);
+  const font = await pdf.embedFont(StandardFonts.TimesRoman);
+  const bold = await pdf.embedFont(StandardFonts.TimesRomanBold);
+  const png = await pdf.embedPng(input.signaturePng);
+  const bank = input.bank;
+  page.drawText("CREDIT AND BANK AUTHORIZATION", { x: 54, y: 740, size: 16, font: bold });
+  const lines = [
+    firm.legalName,
+    "",
+    `Client: ${input.profile.name || input.profile.email}`,
+    `Handling: ${bank ? bankMethodLabel(bank.method) : "Not recorded"}`,
+    bank?.bankName ? `Bank: ${bank.bankName}` : "",
+    bank?.routing ? `Routing number: ${bank.routing}` : "",
+    bank?.account ? `Account: ${bank.accountType} ${bank.account}` : "",
+    "",
+    "The client authorizes the firm to use these instructions on the tax return.",
+    "This portal does not charge a card and does not move money.",
+  ].filter((line) => line !== "");
+  let y = 700;
+  for (const line of lines) {
+    page.drawText(line, { x: 54, y, size: 12, font, color: rgb(0.1, 0.1, 0.1) });
+    y -= 18;
+  }
+  page.drawText("Signature", { x: 54, y: y - 12, size: 11, font: bold });
+  page.drawImage(png, { x: 54, y: y - 80, width: 180, height: 48 });
+  drawAudit(page, font, input, 160);
+  return pdf.save();
+}
+
 async function buildPoa(input: {
+  kind: SignatureKind;
   profile: Profile;
   taxId: string | null;
+  spouseTaxId?: string | null;
   signaturePng: Buffer;
   signedAt: Date;
   ip: string;
@@ -87,17 +156,21 @@ async function buildPoa(input: {
   const bytes = await readFile(path.join(process.cwd(), "assets/forms/f2848.pdf"));
   const pdf = await PDFDocument.load(bytes);
   const form = pdf.getForm();
+  const party = input.kind === "poa_spouse" ? "spouse" : input.kind === "poa_business" ? "business" : "taxpayer";
+  const name = party === "spouse" ? input.profile.spouseName || input.profile.name : input.profile.name;
+  const taxId = party === "spouse" ? input.spouseTaxId ?? null : input.taxId;
   const address = [input.profile.address, input.profile.city, input.profile.state, input.profile.zip]
     .filter(Boolean)
     .join(", ");
-  fill(form, `${prefix}.Page1[0].TaxpayerName[0]`, input.profile.name);
+  fill(form, `${prefix}.Page1[0].TaxpayerName[0]`, name);
   fill(form, `${prefix}.Page1[0].TaxpayerAddress[0]`, address);
   fill(form, `${prefix}.Page1[0].TaxpayerTelephone[0]`, input.profile.phone);
-  if (input.profile.taxpayerType === "individual" && input.taxId) {
-    fill(form, `${prefix}.Page1[0].TaxpayerIDSSN[0]`, input.taxId);
+  const businessId = party === "business" || input.profile.taxpayerType !== "individual";
+  if (!businessId && taxId) {
+    fill(form, `${prefix}.Page1[0].TaxpayerIDSSN[0]`, taxId);
   }
-  if (input.profile.taxpayerType !== "individual" && input.taxId) {
-    fill(form, `${prefix}.Page1[0].TaxpayerIDEIN[0]`, input.taxId);
+  if (businessId && taxId) {
+    fill(form, `${prefix}.Page1[0].TaxpayerIDEIN[0]`, taxId);
   }
   fill(form, `${prefix}.Page1[0].RepresentativesName1[0]`, firm.representative);
   fill(form, `${prefix}.Page1[0].RepresentativesAddress1[0]`, `${firm.legalName}, ${firm.representativeAddress}`);
@@ -105,7 +178,7 @@ async function buildPoa(input: {
   fill(form, `${prefix}.Page1[0].Table_Line3[0].BodyRow1[0].Description1[0]`, "Income tax");
   fill(form, `${prefix}.Page1[0].Table_Line3[0].BodyRow1[0].TaxForm1[0]`, taxFormFor(input.profile.taxpayerType));
   fill(form, `${prefix}.Page1[0].Table_Line3[0].BodyRow1[0].Years1[0]`, input.profile.taxYears);
-  fill(form, `${prefix}.Page2[0].PrintNameTaxpayer[0]`, input.profile.name);
+  fill(form, `${prefix}.Page2[0].PrintNameTaxpayer[0]`, name);
   fill(form, `${prefix}.Page2[0].Table_PartII[0].BodyRow1[0].Designation1[0]`, firm.designation);
   fill(form, `${prefix}.Page2[0].Table_PartII[0].BodyRow1[0].Jurisdiction1[0]`, "IRS");
   try {

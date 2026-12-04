@@ -1,4 +1,7 @@
 import { readGoogleConfig, readMondayConfig, readQuickBooksConfig } from "@/lib/integrations/config";
+import { defaultEmailTemplates, type EmailTemplates } from "@/lib/email-templates";
+import { listResendDomains, parseFromHeader, readResendConfig, type ResendDomain } from "@/lib/integrations/resend";
+import { resendAccess } from "@/lib/integrations/resend-auth";
 import { listMondayBoards, listMondayColumns, type MondayBoard, type MondayColumn } from "@/lib/integrations/monday";
 import { appConfigured, providerLabel } from "@/lib/integrations/oauth";
 import { getIntegrations, type Provider } from "@/lib/integrations/repository";
@@ -8,7 +11,7 @@ import { mondayFields, type MondayField } from "@/lib/integrations/rules";
 export type IntegrationDesk = {
   owner: boolean;
   notice: string | null;
-  google: { configured: boolean; connected: boolean; label: string };
+  google: { configured: boolean; connected: boolean; label: string; backupFolderId: string };
   monday: {
     configured: boolean;
     connected: boolean;
@@ -30,6 +33,15 @@ export type IntegrationDesk = {
     items: QuickBooksItem[];
     error: string | null;
   };
+  resend: {
+    configured: boolean;
+    connected: boolean;
+    fromName: string;
+    fromEmail: string;
+    templates: EmailTemplates;
+    published: boolean;
+    domains: ResendDomain[];
+  };
   failures: { provider: Provider; label: string; error: string }[];
 };
 
@@ -37,9 +49,10 @@ function blankDesk(owner: boolean, notice: string): IntegrationDesk {
   return {
     owner,
     notice,
-    google: { configured: appConfigured("google"), connected: false, label: "" },
+    google: { configured: appConfigured("google"), connected: false, label: "", backupFolderId: "" },
     monday: { configured: appConfigured("monday"), connected: false, label: "", boardId: "", boardName: "", boards: [], columns: [], mapping: {}, error: null },
     quickbooks: { configured: appConfigured("quickbooks"), connected: false, label: "", environment: quickBooksEnvironment(), itemId: "", itemName: "", items: [], error: null },
+    resend: { configured: appConfigured("resend"), connected: false, fromName: "", fromEmail: "", templates: defaultEmailTemplates(), published: false, domains: [] },
     failures: [],
   };
 }
@@ -57,6 +70,9 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
   const mondaySettings = readMondayConfig(monday?.config);
   const bookSettings = readQuickBooksConfig(books?.config);
   const googleSettings = readGoogleConfig(google?.config);
+  const resend = connections.find((row) => row.provider === "resend");
+  const resendSettings = readResendConfig(resend?.config);
+  const environmentFrom = process.env.EMAIL_FROM ? parseFromHeader(process.env.EMAIL_FROM) : { fromName: "", fromEmail: "" };
   let boards: MondayBoard[] = [];
   let columns: MondayColumn[] = [];
   let mondayError: string | null = null;
@@ -85,6 +101,7 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
       configured: appConfigured("google"),
       connected: Boolean(google?.token || google?.refresh),
       label: googleSettings.rootFolderName || google?.accountLabel || "",
+      backupFolderId: googleSettings.backupFolderId,
     },
     monday: {
       configured: appConfigured("monday"),
@@ -110,12 +127,31 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
       items,
       error: booksError,
     },
+    resend: {
+      configured: appConfigured("resend"),
+      connected: Boolean(resend?.token || resend?.refresh),
+      fromName: resendSettings.fromName || environmentFrom.fromName,
+      fromEmail: resendSettings.fromEmail || environmentFrom.fromEmail,
+      templates: resendSettings.templates,
+      published: resendSettings.published,
+      domains: await resendDomains(Boolean(resend?.token || resend?.refresh)),
+    },
     failures: pushes.filter((push) => push.status === "failed").slice(0, 20).map((push) => ({
       provider: push.provider,
       label: providerLabel(push.provider),
       error: push.error,
     })),
   };
+}
+
+async function resendDomains(connected: boolean): Promise<ResendDomain[]> {
+  if (!connected) return [];
+  try {
+    return await listResendDomains(await resendAccess());
+  } catch (error) {
+    console.error(error);
+    return [];
+  }
 }
 
 function noticeFor(error: string | null): string | null {
@@ -132,6 +168,8 @@ function noticeFor(error: string | null): string | null {
       return "Monday did not connect. Check the Monday app credentials and try again.";
     case "quickbooks":
       return "QuickBooks did not connect. Check the Intuit app credentials and try again.";
+    case "resend":
+      return "Resend did not connect. Sign in again.";
     default:
       return "The connection could not be finished.";
   }

@@ -46,7 +46,7 @@ export function StageChecklist({ steps, focus }: { steps: ClientStepReadiness[];
                 </StepperIndicator>
                 <span className="grid gap-0.5">
                   <StepperLabel>{clientStageLabel(step.id)}</StepperLabel>
-                  <StepperDescription className={cn(problem && "text-destructive", waitingOnPayment && "text-sky-700 dark:text-sky-200")}>{readinessLabel(step.readiness)}</StepperDescription>
+                  <StepperDescription className={cn(problem && "text-rose-800/80 dark:text-rose-200/80", waitingOnPayment && "text-sky-700 dark:text-sky-200")}>{readinessLabel(step.readiness)}</StepperDescription>
                 </span>
               </StepperTrigger>
             </StepperItem>

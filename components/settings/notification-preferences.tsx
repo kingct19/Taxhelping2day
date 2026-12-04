@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { saveNotificationPrefsAction } from "@/lib/notification-actions";
+import type { NotificationMail, NotificationPrefs } from "@/lib/notification-prefs";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -38,52 +40,56 @@ const channels: { key: ChannelKey; title: string; description: string }[] = [
 
 const switchClass = "dark:[&_[data-slot=switch-thumb][data-unchecked]]:bg-foreground dark:[&_[data-slot=switch-thumb][data-checked]]:bg-primary-foreground";
 
-function startingPrefs(): Record<ChannelKey, Record<EventId, boolean>> {
-  return {
-    email: {
-      assigned: true,
-      reply: false,
-      mention: true,
-      review: true,
-      due: false,
-      digest: true,
-    },
-    push: {
-      assigned: true,
-      reply: true,
-      mention: true,
-      review: true,
-      due: true,
-      digest: false,
-    },
-  };
-}
+export function NotificationPreferences({
+  initial,
+  mailReady,
+  notices,
+}: {
+  initial: NotificationPrefs;
+  mailReady: boolean;
+  notices: Pick<NotificationMail, "id" | "subject" | "createdAt">[];
+}) {
+  const [prefs, setPrefs] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
 
-export function NotificationPreferences() {
-  const [prefs, setPrefs] = useState(startingPrefs);
-  const [quiet, setQuiet] = useState(false);
-  const [from, setFrom] = useState("22:00");
-  const [to, setTo] = useState("07:00");
+  function commit(next: NotificationPrefs) {
+    setPrefs(next);
+    setError(null);
+    startTransition(async () => {
+      const result = await saveNotificationPrefsAction(next);
+      if (result.error) {
+        setPrefs(initial);
+        setError(result.error);
+      }
+    });
+  }
 
   function toggle(channel: ChannelKey, event: EventId, value: boolean) {
-    setPrefs((current) => ({ ...current, [channel]: { ...current[channel], [event]: value } }));
+    commit({ ...prefs, [channel]: { ...prefs[channel], [event]: value } });
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection title="Do not disturb" description="Pause notifications during set hours so you’re not pinged off the clock.">
+      {mailReady ? null : (
+        <p className="rounded-lg border border-amber-700/20 bg-amber-500/10 px-3 py-2 text-sm text-amber-950 dark:text-amber-100">
+          Email is not connected yet. An owner can connect Resend under Integrations, then these switches will send mail.
+        </p>
+      )}
+      {error ? <p className="text-sm text-rose-800 dark:text-rose-200">{error}</p> : null}
+      <SettingsSection title="Do not disturb" description="Hold email during these hours. It sends once the window ends. In-app notices still appear.">
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-0.5">
             <Label htmlFor="quiet-hours" className="text-sm font-medium">Enable quiet hours</Label>
-            <p className="text-sm text-muted-foreground">Mute notifications between the times below.</p>
+            <p className="text-sm text-muted-foreground">Uses Central time, from the start hour until the end hour.</p>
           </div>
-          <Switch id="quiet-hours" checked={quiet} onCheckedChange={setQuiet} className={switchClass} />
+          <Switch id="quiet-hours" checked={prefs.quiet} disabled={pending} onCheckedChange={(value) => commit({ ...prefs, quiet: value })} className={switchClass} />
         </div>
-        {quiet ? (
+        {prefs.quiet ? (
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="quiet-from">From</Label>
-              <Select items={hours} value={from} onValueChange={(value) => { if (value) setFrom(value); }}>
+              <Select items={hours} value={prefs.quietFrom} onValueChange={(value) => { if (value) commit({ ...prefs, quietFrom: value }); }}>
                 <SelectTrigger id="quiet-from" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -98,7 +104,7 @@ export function NotificationPreferences() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="quiet-to">To</Label>
-              <Select items={hours} value={to} onValueChange={(value) => { if (value) setTo(value); }}>
+              <Select items={hours} value={prefs.quietTo} onValueChange={(value) => { if (value) commit({ ...prefs, quietTo: value }); }}>
                 <SelectTrigger id="quiet-to" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -128,6 +134,7 @@ export function NotificationPreferences() {
                   <Switch
                     id={id}
                     checked={prefs[channel.key][event.id]}
+                    disabled={pending}
                     onCheckedChange={(value) => toggle(channel.key, event.id, value)}
                     className={switchClass}
                   />
@@ -137,6 +144,20 @@ export function NotificationPreferences() {
           </div>
         </SettingsSection>
       ))}
+      <SettingsSection title="Recent in-app notices" description="Notices saved for the events you left on above.">
+        {notices.length === 0 ? (
+          <p className="text-sm text-muted-foreground">None yet. Assignments, mentions, and client messages show up here.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {notices.map((notice) => (
+              <li key={notice.id} className="rounded-lg px-2 py-2">
+                <p className="text-sm font-medium">{notice.subject}</p>
+                <p className="text-sm text-muted-foreground">{new Date(notice.createdAt).toLocaleString("en-US", { timeZone: "America/Chicago" })}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SettingsSection>
     </div>
   );
 }

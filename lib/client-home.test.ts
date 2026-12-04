@@ -87,6 +87,8 @@ function filing(status: FilingStatus, id = "filing-1"): FilingRecord {
     region: "",
     status,
     note: "",
+    rejectionCode: "",
+    rejectionOwner: "",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
 }
@@ -257,7 +259,10 @@ describe("clientActions", () => {
     expect(sent[0]).toMatchObject({ title: "Open your engagement letter", href: "/portal/signatures" });
     expect(opened[0]?.title).toBe("Finish signing your engagement letter");
     expect(declined[0]?.title).toBe("The engagement letter was declined");
-    expect(signed).toEqual([]);
+    expect(signed.map((action) => action.title)).toEqual([
+      "Sign Form 2848",
+      "Sign the credit and bank authorization",
+    ]);
   });
 
   it("lists a document request, Form 8879, a draft, an invoice, and Form 2848", () => {
@@ -301,6 +306,7 @@ describe("clientActions", () => {
       "/portal/messages",
       "/portal#invoice",
       "/portal/signatures#poa",
+      "/portal/signatures#bank",
     ]);
     expect(actions[0]?.title).toBe("2024 Individual · W-2s");
     expect(actions[1]?.title).toBe("2024 Individual · Sign Form 8879");
@@ -342,7 +348,11 @@ describe("clientActions", () => {
         },
       ],
     });
-    expect(actions.map((action) => action.title)).toEqual(["2024 Individual · Review and sign your return"]);
+    expect(actions.map((action) => action.title)).toEqual([
+      "2024 Individual · Review and sign your return",
+      "Sign Form 2848",
+      "Sign the credit and bank authorization",
+    ]);
     expect(actions[0]?.href).toBe("/portal/documents?return=return-1#finished-return");
   });
 });

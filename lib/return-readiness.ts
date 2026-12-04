@@ -1,4 +1,5 @@
 import { isOrganizerItem, missingOrganizer, requestsFor, type GateInput } from "@/lib/engagement";
+import { intakeGaps } from "@/lib/intake-forms";
 import { filingPlace } from "@/lib/next-action";
 import { clientOwes, staffOwes } from "@/lib/request-thread";
 import { missingRequiredChecks, preparationChecklist, recordedCheckCount, reviewChecklist, type DeskIssue } from "@/lib/return-desk";
@@ -109,8 +110,8 @@ function openIssues(issues: DeskIssue[], area: DeskIssue["area"], blockingOnly: 
 export function getDocumentReadiness(input: GateInput): { readiness: Readiness; detail: string } {
   const { workflow, threads } = input;
   const filingTypeId = workflow.filingTypeId || workflow.taxpayerType;
-  const requiredTitles = new Set(requestsFor(filingTypeId, workflow.desk, input.catalog).filter((item) => item.required).map((item) => item.title));
-  const gaps = missingOrganizer(filingTypeId, threads, workflow.desk, input.catalog);
+  const requiredTitles = new Set(requestsFor(filingTypeId, workflow.desk, input.catalog, input.profile).filter((item) => item.required).map((item) => item.title));
+  const gaps = missingOrganizer(filingTypeId, threads, workflow.desk, input.catalog, input.profile);
   const relevant = threads.filter((thread) => {
     const state = thread.latest.requestState;
     if (!state) return false;
@@ -163,18 +164,19 @@ function letterProgress(input: GateInput): string | null {
 }
 
 export function getLetterReadiness(input: GateInput): { readiness: Readiness; detail: string } {
-  const signed = input.signatures.some((item) => item.kind === "engagement") || input.letter === "signed";
-  if (signed) return { readiness: "complete", detail: "The client finished the intake forms" };
+  const gaps = intakeGaps(input.profile, input.signatures, input.letter);
+  if (gaps.length === 0) return { readiness: "complete", detail: "The client finished the intake forms" };
   const progress = letterProgress(input);
   if (input.letter === "declined") return { readiness: "blocked", detail: progress ?? "The client declined the engagement letter" };
+  const detail = gaps.join(", ");
   if (before(input.workflow.stage, "documents")) {
-    return { readiness: "not_started", detail: "Intake forms have not started" };
+    return { readiness: "not_started", detail };
   }
   if (after(input.workflow.stage, "documents")) {
-    return { readiness: "blocked", detail: progress ?? "The intake forms are not signed" };
+    return { readiness: "blocked", detail };
   }
-  if (progress) return { readiness: "in_progress", detail: progress };
-  return { readiness: "in_progress", detail: "Data form, bank authorization, engagement letter, and power of attorney" };
+  if (progress) return { readiness: "in_progress", detail: `${progress}. Still open: ${detail}` };
+  return { readiness: "in_progress", detail };
 }
 
 export function getPreparationReadiness(input: GateInput): { readiness: Readiness; detail: string } {
@@ -475,7 +477,7 @@ function workActions(input: GateInput, stages: StageReadiness[], href: (tab: Ret
   if (authorization && (authorization.readiness === "blocked" || authorization.readiness === "needs_attention")) {
     actions.push({
       id: "authorization",
-      title: "Obtain Form 8879",
+      title: "Send finished return for signature",
       description: authorization.detail,
       priority: "high",
       who: "Preparer",

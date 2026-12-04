@@ -1,5 +1,6 @@
 import { runDueAutomations } from "@/lib/automation-run";
 import { refreshSentInvoices } from "@/lib/integrations/sync";
+import { runNotificationSchedule } from "@/lib/notifications";
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -8,5 +9,6 @@ export async function GET(request: Request) {
   }
   await runDueAutomations({ revalidate: true });
   await refreshSentInvoices();
+  await runNotificationSchedule();
   return Response.json({ ok: true });
 }

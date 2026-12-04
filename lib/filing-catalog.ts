@@ -14,7 +14,9 @@ export type CatalogType = {
   label: string;
   form: string;
   retired: boolean;
+  feeCents: number | null;
   documents: CatalogDocument[];
+  introduced?: string[];
 };
 
 export type FilingCatalog = {
@@ -30,6 +32,7 @@ export function defaultFilingCatalog(): FilingCatalog {
       label: taxpayerTypeLabel(id),
       form: taxFormFor(id),
       retired: false,
+      feeCents: null,
       documents: standardDocuments(id).map((document, index) => ({
         id: `${id}-${index + 1}`,
         title: document.title,
@@ -37,7 +40,46 @@ export function defaultFilingCatalog(): FilingCatalog {
         kind: document.kind,
         required: document.required,
       })),
+      introduced: standardDocuments(id).map((document) => document.title),
     })),
+  };
+}
+
+function introducedTitles(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return [...new Set(value.flatMap((item) => {
+    const title = typeof item === "string" ? item.trim().slice(0, 120) : "";
+    return title ? [title] : [];
+  }))];
+}
+
+function documentId(typeId: string, title: string, taken: Set<string>): string {
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20) || "doc";
+  let id = `${typeId}-${slug}`.slice(0, 40);
+  let count = 2;
+  while (taken.has(id) || !idPattern.test(id)) {
+    id = `${typeId}-${slug}-${count}`.slice(0, 40);
+    count += 1;
+  }
+  taken.add(id);
+  return id;
+}
+
+function mergeTypeDocuments(saved: CatalogType, fallback: CatalogType): CatalogType {
+  const legacy = saved.introduced == null;
+  const known = new Set(saved.introduced ?? []);
+  const taken = new Set(saved.documents.map((document) => document.id));
+  const additions = fallback.documents.flatMap((document) => {
+    if (saved.documents.some((item) => item.title === document.title)) return [];
+    if (!legacy && known.has(document.title)) return [];
+    const id = taken.has(document.id) ? documentId(saved.id, document.title, taken) : document.id;
+    taken.add(id);
+    return [{ ...document, id }];
+  });
+  return {
+    ...saved,
+    documents: [...saved.documents, ...additions],
+    introduced: [...new Set([...fallback.documents.map((document) => document.title), ...(saved.introduced ?? [])])],
   };
 }
 
@@ -68,7 +110,12 @@ function cleanType(value: unknown): CatalogType | null {
     const cleaned = cleanDocument(document, index, id);
     return cleaned ? [cleaned] : [];
   }).slice(0, 40) : [];
-  return { id, label, form, retired: row.retired === true, documents };
+  return { id, label, form, retired: row.retired === true, feeCents: catalogFee(row.feeCents), documents, introduced: introducedTitles(row.introduced) };
+}
+
+function catalogFee(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 100_000_000) return null;
+  return value;
 }
 
 export function parseFilingCatalog(value: unknown): FilingCatalog {
@@ -80,7 +127,10 @@ export function parseFilingCatalog(value: unknown): FilingCatalog {
     })
     : [];
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const types = fallback.types.map((row) => byId.get(row.id) ?? row);
+  const types = fallback.types.map((row) => {
+    const saved = byId.get(row.id);
+    return saved ? mergeTypeDocuments(saved, row) : row;
+  });
   for (const row of rows) {
     if (!isTaxpayerType(row.id) && !types.some((item) => item.id === row.id)) types.push(row);
   }

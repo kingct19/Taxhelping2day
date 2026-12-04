@@ -99,16 +99,18 @@ export function ReturnProgress({
           const passed = finished && currentIndex >= 0 && index < currentIndex;
           const waitingOnPayment = step.id === "payment" && step.readiness === "in_progress";
           const doneMark = "border-emerald-600/20 bg-emerald-500/15 text-emerald-900 shadow-none group-hover:border-emerald-600/30 group-data-[state=completed]:border-emerald-600/20 group-data-[state=completed]:bg-emerald-500/15 group-data-[state=completed]:text-emerald-900 group-data-[position=previous]:text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-400/25 dark:text-emerald-200 dark:group-data-[state=completed]:border-emerald-400/30 dark:group-data-[state=completed]:bg-emerald-400/25 dark:group-data-[state=completed]:text-emerald-200 dark:group-data-[position=previous]:text-emerald-200";
+          const problemMark = "border-rose-700/20 bg-rose-500/15 text-rose-900 shadow-none group-hover:border-rose-700/30 group-data-[state=error]:border-rose-700/20 group-data-[state=error]:bg-rose-500/15 group-data-[state=error]:text-rose-900 dark:border-rose-300/25 dark:bg-rose-400/20 dark:text-rose-100 dark:group-data-[state=error]:border-rose-300/25 dark:group-data-[state=error]:bg-rose-400/20 dark:group-data-[state=error]:text-rose-100";
+          const problemText = "data-[state=error]:text-rose-900 hover:data-[state=error]:text-rose-950 dark:data-[state=error]:text-rose-200 dark:hover:data-[state=error]:text-rose-100";
           const body = (
             <>
               <StepperIndicator
-                className={finished ? doneMark : waitingOnPayment ? "border-sky-300 bg-sky-200 text-sky-900 group-hover:border-sky-400 dark:border-sky-400 dark:bg-sky-400/25 dark:text-sky-100" : undefined}
+                className={finished ? doneMark : problem ? problemMark : waitingOnPayment ? "border-sky-300 bg-sky-200 text-sky-900 group-hover:border-sky-400 dark:border-sky-400 dark:bg-sky-400/25 dark:text-sky-100" : undefined}
               >
                 {finished || passed ? "✓" : problem ? "!" : waitingOnPayment ? <Clock /> : index + 1}
               </StepperIndicator>
               <span className="grid gap-0.5">
                 <StepperLabel>{step.label}</StepperLabel>
-                <StepperDescription className={cn(problem && "text-destructive", waitingOnPayment && "text-sky-700 dark:text-sky-200")}>{readinessLabel(step.readiness)}</StepperDescription>
+                <StepperDescription className={cn(problem && "text-rose-800/80 dark:text-rose-200/80", waitingOnPayment && "text-sky-700 dark:text-sky-200")}>{readinessLabel(step.readiness)}</StepperDescription>
               </span>
             </>
           );
@@ -122,10 +124,10 @@ export function ReturnProgress({
                   quickBooks={quickBooks}
                   quickBooksHref={quickBooksHref}
                   canSendInvoice={canSendInvoice}
-                  trigger={<StepperTrigger type="button" className={waitingOnPayment ? "text-sky-800 hover:text-sky-800 dark:text-sky-200 dark:hover:text-sky-200" : undefined}>{body}</StepperTrigger>}
+                  trigger={<StepperTrigger type="button" className={cn(problem && problemText, waitingOnPayment && "text-sky-800 hover:text-sky-800 dark:text-sky-200 dark:hover:text-sky-200")}>{body}</StepperTrigger>}
                 />
               ) : (
-                <StepperTrigger asChild>
+                <StepperTrigger asChild className={problem ? problemText : undefined}>
                   <Link href={returnTabHref(profileId, returnId, step.tab)} scroll={false}>
                     {body}
                     <LinkPendingMark />

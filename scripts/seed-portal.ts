@@ -145,7 +145,7 @@ async function main() {
   await signedEngagement(frank.id);
   await intakeDocs(frank.id);
   const frankReturn = await taxReturn(frank.id, "Nguyen, Frank");
-  await store.saveFiling({ returnId: frankReturn.id, jurisdiction: "federal" satisfies FilingJurisdiction, region: "", status: "draft" satisfies FilingStatus, note: "Draft shows a $1,240 refund. Read it before we ask you to sign." });
+  await store.saveFiling({ returnId: frankReturn.id, jurisdiction: "federal" satisfies FilingJurisdiction, region: "", status: "draft" satisfies FilingStatus, note: "Draft shows a $1,240 refund. Read it before we ask you to sign.", rejectionCode: "", rejectionOwner: "" });
   await stage(frankReturn.id, { stage: "approval", due: "2026-11-28", nextAction: "Send the federal draft", services: ["tax_return"] });
 
   const gina = await person("gina.patel", "Gina Patel");
@@ -165,8 +165,8 @@ async function main() {
   await signedEngagement(ivy.id);
   await intakeDocs(ivy.id);
   const ivyReturn = await taxReturn(ivy.id, "Brooks, Ivy");
-  await store.saveFiling({ returnId: ivyReturn.id, jurisdiction: "federal", region: "", status: "transmitted", note: "Transmitted November 12. Acknowledgement has not come back." });
-  await store.saveFiling({ returnId: ivyReturn.id, jurisdiction: "state", region: "TX", status: "rejected", note: "Texas rejected the withholding figure." });
+  await store.saveFiling({ returnId: ivyReturn.id, jurisdiction: "federal", region: "", status: "transmitted", note: "Transmitted November 12. Acknowledgement has not come back.", rejectionCode: "", rejectionOwner: "" });
+  await store.saveFiling({ returnId: ivyReturn.id, jurisdiction: "state", region: "TX", status: "rejected", note: "Texas rejected the withholding figure.", rejectionCode: "F1040-164", rejectionOwner: "client" });
   await stage(ivyReturn.id, { stage: "filing", due: "2026-11-21", nextAction: "Correct the rejected Texas return", services: ["tax_return"] });
 
   const jordan = await person("jordan.hale", "Jordan Hale");

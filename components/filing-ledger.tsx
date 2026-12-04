@@ -79,6 +79,7 @@ export function FilingLedger({
                   <Fact label="Software reference" value={softwareReference || "None recorded"} />
                   <Fact label="Recorded" value={row.updatedAt.slice(0, 10)} />
                   <Fact label="Acknowledgement" value={row.note || "None recorded"} />
+                  <Fact label="Rejection" value={row.status === "rejected" ? `${row.rejectionCode || "No code"} · ${row.rejectionOwner === "client" ? "Client" : "Firm"}` : "None"} />
                   <Fact label="Responsible" value={preparer} />
                 </ul>
               </div>
@@ -125,6 +126,17 @@ export function FilingLedger({
             <label className="grid gap-1">
               <span className="text-xs font-medium text-muted-foreground">Acknowledgement or rejection</span>
               <Input name="note" maxLength={1000} defaultValue={current?.note ?? ""} placeholder="What the software reported" />
+            </label>
+            <label className="grid gap-1">
+              <span className="text-xs font-medium text-muted-foreground">Rejection code</span>
+              <Input name="rejectionCode" maxLength={40} defaultValue={current?.rejectionCode ?? ""} placeholder="Required when rejected" />
+            </label>
+            <label className="grid gap-1">
+              <span className="text-xs font-medium text-muted-foreground">Who fixes a rejection</span>
+              <select className={returnFieldClass} name="rejectionOwner" defaultValue={current?.rejectionOwner || "internal"}>
+                <option value="internal">The firm fixes it and retransmits</option>
+                <option value="client">Ask the client</option>
+              </select>
             </label>
             <DialogFooter>
               <Button type="submit" size="sm">{current ? "Save filing" : "Add filing"}</Button>

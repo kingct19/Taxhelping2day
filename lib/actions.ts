@@ -9,13 +9,14 @@ import { requestRoot, requestThreads } from "@/lib/request-thread";
 import { preparationBlockers, reviewBlockers } from "@/lib/return-readiness";
 import { preparationChecklist, reviewChecklist, type DeskIssue, type FederalDirection } from "@/lib/return-desk";
 import { randomUUID } from "crypto";
-import { Resend } from "resend";
 import { clerkClient } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireProfile } from "@/lib/auth";
-import { siteUrl } from "@/lib/firm";
+import { firm, siteUrl } from "@/lib/firm";
+import { renderFirmEmail, sendFirmEmail } from "@/lib/integrations/resend";
+import { notifyAssignment, notifyClientReply, notifyNoteMentions, notifyReviewer } from "@/lib/notifications";
 import { getStore } from "@/lib/store";
 import { isActiveStaff, isStaffRank, isStaffStatus, teammateUpdateError } from "@/lib/teammates";
 import { buildSignedPdf } from "@/lib/pdf";
@@ -25,7 +26,9 @@ import { nextInvoiceStatus, parseDollars } from "@/lib/integrations/rules";
 import { quickBooksConnected, syncClient, syncDocument, syncInvoiceDraft, syncReturn, syncSignature } from "@/lib/integrations/sync";
 import { returnDeliveryMessage } from "@/lib/return-delivery";
 import { returnSignatureFilename } from "@/lib/return-signature";
-import { documentKinds, isConversationChannel, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRequestBlock, isTaskStatus, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type DocumentKind, type EfileSigner, type Profile, type RequestState, type TaxpayerType } from "@/lib/types";
+import { isBankMethod, requiredPoaParties, type PoaParty } from "@/lib/intake-forms";
+import { isFilingNeed } from "@/lib/filing-needs";
+import { documentKinds, isConversationChannel, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRejectionOwner, isRequestBlock, isTaskStatus, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type DocumentKind, type EfileSigner, type Profile, type RequestState, type SignatureKind } from "@/lib/types";
 
 function isDocumentKind(value: string): value is DocumentKind {
   return documentKinds.some((item) => item === value);
@@ -272,32 +275,73 @@ export async function uploadDocument(formData: FormData) {
   }
 }
 
+function signableKind(value: string): SignatureKind | null {
+  switch (value) {
+    case "poa":
+    case "poa_spouse":
+    case "poa_business":
+    case "bank":
+      return value;
+    default:
+      return null;
+  }
+}
+
+function signatureEvent(kind: SignatureKind): string {
+  switch (kind) {
+    case "poa":
+      return "Signed Form 2848 for the taxpayer.";
+    case "poa_spouse":
+      return "Signed Form 2848 for the spouse.";
+    case "poa_business":
+      return "Signed Form 2848 for the LLC.";
+    case "bank":
+      return "Signed the credit and bank authorization.";
+    case "engagement":
+      return "Signed the engagement letter.";
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
 export async function signDocument(formData: FormData) {
   const profile = await requireProfile("client");
-  const kind = String(formData.get("kind") ?? "");
+  const kind = signableKind(String(formData.get("kind") ?? ""));
   const signature = String(formData.get("signature") ?? "");
-  if (kind !== "poa") {
-    return;
-  }
+  if (!kind) return;
   const match = signature.match(/^data:image\/png;base64,(.+)$/);
-  if (!match) {
-    return;
-  }
+  if (!match) return;
   const store = getStore();
   const fresh = await store.getProfile(profile.id);
-  if (!fresh?.name) {
-    return;
-  }
+  if (!fresh?.name) return;
+  const existing = await store.listSignatures(profile.id);
+  if (existing.some((item) => item.kind === kind)) redirect("/portal/signatures");
   const taxId = await store.getTaxId(profile.id);
-  if (kind === "poa" && (!taxId || !fresh.address || !fresh.taxYears?.trim())) {
-    return;
-  }
+  const spouseTaxId = String(formData.get("spouseTaxId") ?? "").replace(/\D/g, "");
+  const poaParty: PoaParty | null = kind === "poa" ? "taxpayer" : kind === "poa_spouse" ? "spouse" : kind === "poa_business" ? "business" : null;
+  if (poaParty && (!requiredPoaParties(fresh).some((party) => party === poaParty) || !fresh.address || !fresh.taxYears?.trim())) return;
+  if ((poaParty === "taxpayer" || poaParty === "business") && !taxId) return;
+  if (poaParty === "spouse" && (spouseTaxId.length !== 9 || !fresh.spouseName.trim())) return;
+  const method = String(formData.get("method") ?? "");
+  const bankName = String(formData.get("bankName") ?? "").trim().slice(0, 80);
+  const routing = String(formData.get("routing") ?? "").replace(/\D/g, "");
+  const account = String(formData.get("account") ?? "").replace(/\D/g, "");
+  const accountType = String(formData.get("accountType") ?? "") === "savings" ? "savings" : "checking";
+  const bank = kind === "bank" && isBankMethod(method)
+    ? { method, bankName, routing, account, accountType: accountType as "checking" | "savings" }
+    : undefined;
+  if (kind === "bank" && (!bank || (bank.method !== "paper_check" && (!bank.bankName || routing.length !== 9 || account.length < 4 || account.length > 17)))) return;
   const headerList = await headers();
   const signedAt = new Date();
   const bytes = await buildSignedPdf({
     kind,
     profile: fresh,
     taxId,
+    spouseTaxId: spouseTaxId || null,
+    poaParty: poaParty ?? undefined,
+    bank,
     signaturePng: Buffer.from(match[1], "base64"),
     signedAt,
     ip: headerList.get("x-forwarded-for") ?? "local",
@@ -315,7 +359,7 @@ export async function signDocument(formData: FormData) {
     profileId: profile.id,
     authorId: profile.id,
     authorRole: "client",
-    body: kind === "poa" ? "Signed Form 2848." : "Signed the engagement letter.",
+    body: signatureEvent(kind),
     kind: "event",
   });
   revalidatePortal();
@@ -484,6 +528,12 @@ export async function postMessage(formData: FormData) {
     delivery: kind === "message" ? "sent" : null,
     attachments,
   });
+  if (profile.role === "client" && kind === "message") {
+    await notifyClientReply({ clientId: targetId, clientName: profile.name || profile.email, body: body || "Attachment" });
+  }
+  if (kind === "note") {
+    await notifyNoteMentions({ authorId: profile.id, clientId: targetId, body, href: `${siteUrl}/inbox?id=${targetId}` });
+  }
   revalidatePath("/inbox");
   revalidatePortal();
 }
@@ -585,6 +635,9 @@ export async function sendConversationMessage(formData: FormData) {
     delivery: kind === "message" ? "sent" : null,
     attachments,
   });
+  if (kind === "note" && body) {
+    await notifyNoteMentions({ authorId: staff.id, clientId: conversation.profileId, body, href: `${siteUrl}/inbox?id=${conversation.profileId}` });
+  }
   revalidatePath("/inbox");
   revalidatePath(`/contacts/${conversation.profileId}`);
 }
@@ -654,6 +707,7 @@ async function openFilingTypes(profileId: string, filingTypes: string[], entity:
   const store = getStore();
   const catalog = await store.getFilingCatalog();
   const known = new Set(catalog.types.map((type) => type.id));
+  const openedTypes = new Set<string>();
   const owned = (await store.listTeamReturns()).filter((row) => row.profileId === profileId);
   const active = owned.filter((row) => !row.archivedAt);
   const taxYear = active.reduce((year, row) => Math.max(year, row.taxYear), new Date().getFullYear() - 1);
@@ -663,12 +717,14 @@ async function openFilingTypes(profileId: string, filingTypes: string[], entity:
     if (!known.has(filingTypeId)) continue;
     if (owned.some((row) => matchesType(row, filingTypeId))) continue;
     await store.createReturn({ profileId, taxYear, entity, taxpayerType: returnTaxpayerType(filingTypeId), filingTypeId, source: "inquiry", services: ["tax_return"] });
+    openedTypes.add(filingTypeId);
   }
   const fresh = (await store.listTeamReturns()).filter((row) => row.profileId === profileId && !row.archivedAt && row.taxYear === taxYear);
   for (const filingTypeId of filingTypes) {
     if (!known.has(filingTypeId)) continue;
     const current = fresh.find((row) => (row.filingTypeId || row.taxpayerType) === filingTypeId);
     if (!current) continue;
+    if (openedTypes.has(filingTypeId)) await syncReturn(current.id);
     if (current.desk.intakeAnswered && current.services.includes("tax_return")) continue;
     const saved = await store.updateWorkflow(current.id, {
       ...current,
@@ -718,6 +774,22 @@ export async function chooseFilingType(_state: { error: string | null }, data: F
     return { error: error instanceof Error ? error.message : "Could not open those returns." };
   }
   return { error: null };
+}
+
+export async function saveIncomeScope(formData: FormData) {
+  const profile = await requireProfile("client");
+  const returnId = String(formData.get("returnId") ?? "");
+  const selected = formData.getAll("need").map(String).filter(isFilingNeed).filter((need) => need === "farm" || need === "k1");
+  const store = getStore();
+  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profile.id);
+  if (!item || item.taxpayerType !== "individual") return;
+  const filingNeeds = [...item.desk.filingNeeds.filter((need) => need !== "farm" && need !== "k1"), ...selected];
+  const desk = { ...item.desk, filingNeeds };
+  const saved = await store.updateWorkflow(returnId, { ...item, desk });
+  if (!saved) return;
+  await seedOrganizer(profile.id, returnId, await firmAuthorId(), item.filingTypeId || item.taxpayerType, desk);
+  revalidatePath("/portal/documents");
+  revalidatePath(`/returns/${profile.id}/${returnId}`);
 }
 
 async function firmAuthorId(): Promise<string> {
@@ -783,6 +855,7 @@ async function openClientReturn(profile: Profile, taxYear: number, filingTypeId:
   }
   const opened = (await store.listTeamReturns()).find((row) => row.id === current.id) ?? current;
   await seedOrganizer(freshProfile.id, opened.id, await firmAuthorId(), filingTypeId, opened.desk);
+  await syncReturn(opened.id);
   await syncRequestStage(freshProfile.id, opened.id);
   await runEnteredStage(opened.id);
   revalidateReturn(freshProfile.id, opened.id);
@@ -871,7 +944,10 @@ export async function createTaxReturn(profileId: string, data: FormData) {
   }
   await store.createReturn({ profileId, taxYear, entity, taxpayerType });
   const opened = (await store.listReturns(profileId)).find((item) => item.taxYear === taxYear && item.taxpayerType === taxpayerType && item.entity.toLowerCase() === entity.toLowerCase());
-  if (opened) await runEnteredStage(opened.id);
+  if (opened) {
+    await runEnteredStage(opened.id);
+    await syncReturn(opened.id);
+  }
   revalidatePath(`/contacts/${profileId}`);
   revalidatePath("/returns");
   revalidatePath("/portal");
@@ -963,14 +1039,27 @@ export async function saveReturnWorkflow(id: string, revision: number, data: For
       parts.push(owner ? `Assigned preparer ${person?.name || person?.email || "a teammate"}` : "Cleared the preparer");
     }
     if (dueChanged) parts.push(due ? `Set the due date to ${due}` : "Cleared the due date");
+    const note = `${parts.join(". ")}.`;
     await store.addMessage({
       profileId: current.profileId,
       returnId: id,
       authorId: staff.id,
       authorRole: "staff",
       kind: "note",
-      body: `${parts.join(". ")}.`,
+      body: note,
     });
+    if (ownerChanged && owner) {
+      const client = await store.getProfile(current.profileId);
+      await notifyAssignment({
+        staffId: owner,
+        actorId: staff.id,
+        clientName: client?.name || client?.email || current.entity,
+        profileId: current.profileId,
+        returnId: id,
+        year: current.taxYear,
+        entity: current.entity,
+      });
+    }
   }
   await syncReturn(id);
   revalidatePath("/returns");
@@ -1117,6 +1206,19 @@ export async function saveReturnDesk(profileId: string, returnId: string, revisi
       kind: "note",
       body: note,
     });
+    await notifyNoteMentions({ authorId: staff.id, clientId: profileId, body: note, href: `${siteUrl}/returns/${profileId}/${returnId}` });
+    if (intent === "reviewer" && reviewerId && reviewerId !== current.reviewerId) {
+      const client = await store.getProfile(profileId);
+      await notifyReviewer({
+        staffId: reviewerId,
+        actorId: staff.id,
+        clientName: client?.name || client?.email || current.entity,
+        profileId,
+        returnId,
+        year: current.taxYear,
+        entity: current.entity,
+      });
+    }
   }
   if (stage !== current.stage) await runEnteredStage(returnId);
   revalidateReturn(profileId, returnId);
@@ -1316,7 +1418,10 @@ export async function createLead(data: FormData) {
   if (existing) throw new Error("That return is already open.");
   await store.createReturn({ profileId: client.id, taxYear, entity, taxpayerType, source, services: [] });
   const opened = (await store.listTeamReturns()).find((row) => row.profileId === client.id && row.taxYear === taxYear && row.entity.toLowerCase() === entity.toLowerCase() && row.taxpayerType === taxpayerType);
-  if (opened) await runEnteredStage(opened.id);
+  if (opened) {
+    await runEnteredStage(opened.id);
+    await syncReturn(opened.id);
+  }
   revalidatePath("/contacts");
   revalidatePath("/returns");
   redirect("/returns?stage=lead");
@@ -1341,8 +1446,13 @@ export async function openNextYear(profileId: string, returnId: string) {
     services: current.services,
   });
   const opened = (await store.listReturns(profileId)).find((item) => item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
-  if (opened) await runEnteredStage(opened.id);
+  if (opened) {
+    await runEnteredStage(opened.id);
+    await syncReturn(opened.id);
+  }
   await syncClient(profileId);
+  const returning = await store.getProfile(profileId);
+  if (returning?.email) await deliverInvite(returning.email, "client");
   revalidatePath("/returns");
   revalidatePath(`/contacts/${profileId}`);
   redirect("/returns?stage=lead");
@@ -1396,6 +1506,7 @@ export async function advanceRequest(profileId: string, previousId: string, form
   const decision = String(form.get("decision"));
   let state: RequestState;
   let body: string;
+  let reason = "";
   let documentId = previous.documentId ?? undefined;
   const root = requestRoot(messages, previousId);
   if (actor.role === "client" && (previous.requestState === "open" || previous.requestState === "replacement")) {
@@ -1424,21 +1535,23 @@ export async function advanceRequest(profileId: string, previousId: string, form
     }
   } else if (actor.role === "staff" && (previous.requestState === "responded" || previous.requestState === "unavailable") && (decision === "accepted" || decision === "replacement" || decision === "waived")) {
     state = decision;
-    const reason = String(form.get("reason") ?? "").trim();
+    reason = String(form.get("reason") ?? "").trim();
     if (decision !== "accepted" && (!reason || reason.length > 1000)) throw new Error("Explain the reason for the client.");
     body = decision === "accepted" ? "Document accepted." : decision === "waived" ? `Waived: ${reason}` : `Replacement requested: ${reason}`;
   } else throw new Error("This action is unavailable.");
   await store.addMessage({profileId, previousId, returnId:previous.returnId, documentId, requestBlock: root?.requestBlock ?? undefined,
     requestState:state, authorId:actor.id, authorRole:actor.role, kind:"event", body});
-  if (state === "replacement" && actor.role === "staff" && process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
+  if (state === "replacement" && actor.role === "staff") {
     const client = await store.getProfile(profileId);
     if (client?.role === "client" && client.email) {
-      const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
-        from: process.env.EMAIL_FROM,
-        to: client.email,
-        subject: "A document needs a correction",
-        text: `A document on your tax return needs a correction. Sign in to see what to send. ${siteUrl}/portal`,
-      });
+      const variables = {
+        client_name: client.name || client.email,
+        firm_name: firm.name,
+        portal_link: `${siteUrl}/portal`,
+        reason,
+      };
+      const mail = await renderFirmEmail("correction", variables);
+      const result = await sendFirmEmail({ to: client.email, subject: mail.subject, text: mail.body, templateId: "correction", variables });
       if (result.error) {
         await store.addMessage({
           profileId,
@@ -1459,19 +1572,27 @@ export async function advanceRequest(profileId: string, previousId: string, form
 
 export async function remindRequest(profileId: string, latestId: string) {
   const actor = await requireProfile("staff");
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) throw new Error("Configure the firm's email sender first.");
   const store = getStore();
   const [client,messages] = await Promise.all([store.getProfile(profileId),store.listMessages(profileId)]);
   const latest = messages.find(row => row.id === latestId);
   if (client?.role !== "client" || !latest?.returnId || !["open","replacement"].includes(latest.requestState ?? "") ||
       messages.some(row => row.previousId === latestId)) throw new Error("Refresh the request status before sending.");
-  const {Resend} = await import("resend");
-  const {siteUrl} = await import("@/lib/firm");
-  const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
-    from:process.env.EMAIL_FROM,to:client.email,subject:"An item is waiting in your tax portal",
-    text:`Please sign in to review your outstanding document request. ${siteUrl}/portal`,
-  },{idempotencyKey:`request-${latestId}-${new Date().toISOString().slice(0,10)}`});
-  if (result.error) throw new Error("Reminder delivery could not be confirmed.");
+  const variables = {
+    client_name: client.name || client.email,
+    firm_name: firm.name,
+    portal_link: `${siteUrl}/portal`,
+    item: latest.body,
+  };
+  const mail = await renderFirmEmail("reminder", variables);
+  const result = await sendFirmEmail({
+    to: client.email,
+    subject: mail.subject,
+    text: mail.body,
+    templateId: "reminder",
+    variables,
+    idempotencyKey: `request-${latestId}-${new Date().toISOString().slice(0, 10)}`,
+  });
+  if (result.error) throw new Error(result.error === "Connect Resend under Integrations." ? result.error : "Reminder delivery could not be confirmed.");
   await store.addMessage({profileId,returnId:latest.returnId,authorId:actor.id,authorRole:"staff",kind:"note",body:"Email reminder submitted for the outstanding document request."});
   revalidateReturn(profileId, latest.returnId);
 }
@@ -1482,14 +1603,27 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
   const status = String(form.get("status"));
   const note = String(form.get("note") ?? "").trim();
   const region = String(form.get("region") ?? "");
+  const rejectionCode = String(form.get("rejectionCode") ?? "").trim().slice(0, 40);
+  const rejectionOwnerRaw = String(form.get("rejectionOwner") ?? "");
   if (!isFilingJurisdiction(jurisdiction) || !isFilingStatus(status) || note.length > 1000) throw new Error("Check the filing jurisdiction and status.");
+  if (status === "rejected" && (!rejectionCode || !isRejectionOwner(rejectionOwnerRaw))) {
+    throw new Error("Enter the rejection code and whether the firm or the client has to fix it.");
+  }
   if (jurisdiction === "state" && !/^[A-Za-z]{2}$/.test(region.trim())) throw new Error("Enter the two-letter state.");
   const store = getStore();
   const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
   if (!item) throw new Error("Return not found.");
   const regionKey = jurisdiction === "state" ? region.trim().toUpperCase() : "";
   const prior = (await store.listFilings(returnId)).find((row) => row.jurisdiction === jurisdiction && row.region.toUpperCase() === regionKey);
-  const saved = await store.saveFiling({ returnId, jurisdiction, region, status, note });
+  const saved = await store.saveFiling({
+    returnId,
+    jurisdiction,
+    region,
+    status,
+    note,
+    rejectionCode: status === "rejected" ? rejectionCode : "",
+    rejectionOwner: status === "rejected" && isRejectionOwner(rejectionOwnerRaw) ? rejectionOwnerRaw : "",
+  });
   if (!prior || prior.status !== saved.status || prior.note !== saved.note) {
     const detail = saved.note ? ` ${saved.note}` : "";
     await store.addMessage({
@@ -1519,7 +1653,9 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
           id: randomUUID(),
           area: "preparation",
           title,
-          detail: saved.note || "The filing was rejected. If the return numbers change, create a new version so Form 8879 is signed again before it is resent.",
+          detail: saved.rejectionOwner === "client"
+            ? `Rejection ${saved.rejectionCode}. Ask the client for the missing information, then retransmit.`
+            : `Rejection ${saved.rejectionCode}. Fix it in tax software and retransmit. ${saved.note}`.trim(),
           priority: "high",
           assigneeId: item.owner,
           blocking: true,
@@ -1529,6 +1665,16 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
           resolvedAt: null,
         }],
       };
+    }
+    if (saved.rejectionOwner === "client" && (prior?.rejectionOwner !== "client" || prior.rejectionCode !== saved.rejectionCode)) {
+      await store.addMessage({
+        profileId,
+        returnId,
+        authorId: staff.id,
+        authorRole: "staff",
+        kind: "message",
+        body: `The ${filingPlace(saved)} return was rejected (${saved.rejectionCode}). We need a correction from you before it can be sent again.`,
+      });
     }
   }
   await store.updateWorkflow(returnId, { ...item, waitingOn: derived.waitingOn, nextAction, desk });

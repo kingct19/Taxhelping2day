@@ -5,6 +5,7 @@ const labels: Record<Provider, string> = {
   google: "Google Drive",
   monday: "Monday.com",
   quickbooks: "QuickBooks",
+  resend: "Resend",
 };
 
 export function providerLabel(provider: Provider): string {
@@ -19,6 +20,8 @@ export function appConfigured(provider: Provider): boolean {
       return Boolean(process.env.MONDAY_CLIENT_ID && process.env.MONDAY_CLIENT_SECRET);
     case "quickbooks":
       return Boolean(process.env.INTUIT_CLIENT_ID && process.env.INTUIT_CLIENT_SECRET);
+    case "resend":
+      return Boolean(process.env.RESEND_OAUTH_CLIENT_ID && process.env.RESEND_OAUTH_CLIENT_SECRET);
     default: {
       const exhaustive: never = provider;
       return exhaustive;
@@ -27,13 +30,20 @@ export function appConfigured(provider: Provider): boolean {
 }
 
 export function redirectUri(origin: string, provider: Provider): string {
-  const configured = provider === "google"
-    ? process.env.GOOGLE_REDIRECT_URI
-    : provider === "monday"
-      ? process.env.MONDAY_REDIRECT_URI
-      : process.env.INTUIT_REDIRECT_URI;
-  if (configured) return configured;
-  return `${origin}/api/integrations/${provider}/callback`;
+  switch (provider) {
+    case "google":
+      return process.env.GOOGLE_REDIRECT_URI || `${origin}/api/integrations/google/callback`;
+    case "monday":
+      return process.env.MONDAY_REDIRECT_URI || `${origin}/api/integrations/monday/callback`;
+    case "quickbooks":
+      return process.env.INTUIT_REDIRECT_URI || `${origin}/api/integrations/quickbooks/callback`;
+    case "resend":
+      return process.env.RESEND_REDIRECT_URI || `${origin}/api/integrations/resend/callback`;
+    default: {
+      const exhaustive: never = provider;
+      return exhaustive;
+    }
+  }
 }
 
 export function requireProvider(value: string): Provider {

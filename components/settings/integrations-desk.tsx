@@ -2,7 +2,9 @@ import { Children, type ReactNode } from "react";
 import { GoogleDriveLogo } from "@/components/logos/google-drive";
 import { MondayLogo } from "@/components/logos/monday";
 import { QuickBooksLogo } from "@/components/logos/quickbooks";
-import { disconnectIntegration, saveMondayBoard, saveMondayColumns, saveQuickBooksServiceItem } from "@/lib/integration-actions";
+import { ResendLogo } from "@/components/logos/resend";
+import { disconnectIntegration, saveGoogleBackupFolder, saveMondayBoard, saveMondayColumns, saveQuickBooksServiceItem, saveResend } from "@/lib/integration-actions";
+import { formatFrom } from "@/lib/integrations/resend";
 import type { IntegrationDesk } from "@/lib/integrations/desk";
 import { mondayFields, type MondayField } from "@/lib/integrations/rules";
 import { Button } from "@/components/ui/button";
@@ -40,7 +42,17 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
           provider: "google",
           buttonClass: googleConnectClass,
         })}
-      />
+      >
+        {desk.owner && desk.google.connected ? (
+          <form action={saveGoogleBackupFolder} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <label className="grid gap-1 text-sm">
+              Backup folder id
+              <input className={selectClass} name="backupFolderId" defaultValue={desk.google.backupFolderId} placeholder="Drive folder that receives the nightly copy" />
+            </label>
+            <Button type="submit" size="sm">Save backup folder</Button>
+          </form>
+        ) : null}
+      </IntegrationCard>
       <IntegrationCard
         icon={<MondayLogo title="" className="size-6" />}
         title="Monday"
@@ -109,6 +121,35 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
               </select>
             </label>
             <Button type="submit" size="sm" className="w-fit">Save item</Button>
+          </form>
+        ) : null}
+      </IntegrationCard>
+      <IntegrationCard
+        icon={<ResendLogo title="" className="size-6" />}
+        title="Email"
+        description="Sign in to Resend. Mail goes out from that account."
+        detail={resendDetail(desk)}
+        action={connectAction({
+          owner: desk.owner,
+          configured: desk.resend.configured,
+          connected: desk.resend.connected,
+          href: "/api/integrations/resend/start",
+          label: "Connect Resend",
+          provider: "resend",
+        })}
+      >
+        {domainWarning(desk) ? <p className="text-sm text-rose-800 dark:text-rose-200">{domainWarning(desk)}</p> : null}
+        {desk.owner && desk.resend.connected ? (
+          <form action={saveResend} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+            <label className="grid gap-1 text-sm">
+              From name
+              <input className={selectClass} name="fromName" defaultValue={desk.resend.fromName} placeholder="TaxHelping2Day" />
+            </label>
+            <label className="grid gap-1 text-sm">
+              From email
+              <input className={selectClass} name="fromEmail" type="email" required defaultValue={desk.resend.fromEmail} placeholder="hello@taxhelping2day.com" />
+            </label>
+            <Button type="submit" size="sm">Save</Button>
           </form>
         ) : null}
       </IntegrationCard>
@@ -187,6 +228,34 @@ function statusLine(configured: boolean, connected: boolean, label: string, miss
   if (!configured) return missing;
   if (!connected) return null;
   return label ? `Connected · ${label}` : "Connected";
+}
+
+function domainWarning(desk: IntegrationDesk): string | null {
+  const email = desk.resend.fromEmail;
+  const domain = email.split("@")[1] ?? "";
+  if (!domain || desk.resend.domains.length === 0) return null;
+  const match = desk.resend.domains.find((item) => item.name === domain || domain.endsWith(`.${item.name}`));
+  if (!match || match.status === "verified") return match ? null : `${domain} still needs to be verified in Resend.`;
+  switch (match.status) {
+    case "pending":
+    case "not_started":
+      return `${match.name} still needs to be verified in Resend.`;
+    case "partially_verified":
+    case "partially_failed":
+    case "failed":
+      return `${match.name} could not be verified in Resend.`;
+    default: {
+      const exhaustive: never = match.status;
+      return exhaustive;
+    }
+  }
+}
+
+function resendDetail(desk: IntegrationDesk): string | null {
+  if (!desk.resend.configured) return "Resend sign-in is not set up yet.";
+  if (!desk.resend.connected) return null;
+  if (!desk.resend.fromEmail) return "Add the address mail comes from, then save.";
+  return `Sending as ${formatFrom(desk.resend)}`;
 }
 
 function booksDetail(desk: IntegrationDesk): string | null {

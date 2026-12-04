@@ -56,10 +56,35 @@ function documentKindLabel(kind: DocumentKind): string {
   }
 }
 
+export function signatureDownloadName(kind: SignatureRecord["kind"]): string {
+  switch (kind) {
+    case "poa":
+      return "form-2848-taxpayer.pdf";
+    case "poa_spouse":
+      return "form-2848-spouse.pdf";
+    case "poa_business":
+      return "form-2848-llc.pdf";
+    case "bank":
+      return "bank-authorization.pdf";
+    case "engagement":
+      return "engagement-letter.pdf";
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
 function signatureLabel(kind: SignatureRecord["kind"]): string {
   switch (kind) {
     case "poa":
-      return "Power of attorney";
+      return "Taxpayer power of attorney";
+    case "poa_spouse":
+      return "Spouse power of attorney";
+    case "poa_business":
+      return "LLC power of attorney";
+    case "bank":
+      return "Credit and bank authorization";
     case "engagement":
       return "Engagement letter";
     default: {

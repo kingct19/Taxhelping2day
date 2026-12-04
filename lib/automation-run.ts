@@ -1,5 +1,4 @@
 import { revalidatePath } from "next/cache";
-import { Resend } from "resend";
 import {
   allowsAutomationMove,
   conditionMatches,
@@ -12,6 +11,7 @@ import {
 import { firm, siteUrl } from "@/lib/firm";
 import { intakeBlocker } from "@/lib/engagement";
 import { deriveStage } from "@/lib/next-action";
+import { sendFirmEmail } from "@/lib/integrations/resend";
 import { syncReturn } from "@/lib/integrations/sync";
 import { seedOrganizer } from "@/lib/organizer";
 import { requestThreads } from "@/lib/request-thread";
@@ -147,17 +147,8 @@ async function sendRuleEmail(rule: Automation, item: TeamReturn) {
       body,
     });
   };
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
-    await note(`Automation “${rule.name}” could not email the client. Configure the firm's email sender.`);
-    return;
-  }
-  const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
-    from: process.env.EMAIL_FROM,
-    to: client.email,
-    subject,
-    text,
-  });
-  if (result.error) await note(`Automation “${rule.name}” could not email the client.`);
+  const result = await sendFirmEmail({ to: client.email, subject, text });
+  if (result.error) await note(`Automation “${rule.name}” could not email the client. ${result.error}`);
 }
 
 async function applyRule(rule: Automation, item: TeamReturn, key: string, revalidate: boolean): Promise<TeamReturn> {
@@ -228,7 +219,9 @@ async function ensureOpenReturn(profile: Profile): Promise<TeamReturn | null> {
     services: [],
   });
   const again = (await store.listTeamReturns()).filter((row) => row.profileId === profile.id && !row.archivedAt);
-  return again.find((row) => row.taxYear === year) ?? again[0] ?? null;
+  const opened = again.find((row) => row.taxYear === year) ?? again[0] ?? null;
+  if (opened) await syncReturn(opened.id);
+  return opened;
 }
 
 export async function runInvited(profileId: string) {

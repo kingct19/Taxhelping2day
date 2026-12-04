@@ -6,7 +6,7 @@ export type TaxpayerType = (typeof taxpayerTypes)[number];
 export const documentKinds = ["w2", "1099", "prior_return", "photo_id", "other"] as const;
 export type DocumentKind = (typeof documentKinds)[number];
 
-export const signatureKinds = ["engagement", "poa"] as const;
+export const signatureKinds = ["engagement", "poa", "poa_spouse", "poa_business", "bank"] as const;
 export type SignatureKind = (typeof signatureKinds)[number];
 
 export const requestStates = ["open", "responded", "unavailable", "replacement", "accepted", "waived"] as const;
@@ -20,6 +20,13 @@ export type FilingStatus = (typeof filingStatuses)[number];
 
 export const filingJurisdictions = ["federal", "state"] as const;
 export type FilingJurisdiction = (typeof filingJurisdictions)[number];
+
+export const rejectionOwners = ["internal", "client"] as const;
+export type RejectionOwner = (typeof rejectionOwners)[number];
+
+export function isRejectionOwner(value: string): value is RejectionOwner {
+  return rejectionOwners.some((owner) => owner === value);
+}
 
 export const leadSources = ["inquiry", "referral", "returning"] as const;
 export type LeadSource = (typeof leadSources)[number];
@@ -46,8 +53,24 @@ export type FilingRecord = {
   region: string;
   status: FilingStatus;
   note: string;
+  rejectionCode: string;
+  rejectionOwner: RejectionOwner | "";
   updatedAt: string;
 };
+
+export function normalizeFiling(value: Partial<FilingRecord> & Pick<FilingRecord, "id" | "returnId" | "jurisdiction" | "status" | "note" | "updatedAt">): FilingRecord {
+  return {
+    id: value.id,
+    returnId: value.returnId,
+    jurisdiction: value.jurisdiction,
+    region: value.region ?? "",
+    status: value.status,
+    note: value.note,
+    rejectionCode: typeof value.rejectionCode === "string" ? value.rejectionCode : "",
+    rejectionOwner: value.rejectionOwner === "internal" || value.rejectionOwner === "client" ? value.rejectionOwner : "",
+    updatedAt: value.updatedAt,
+  };
+}
 
 export const efileSigners = ["taxpayer", "spouse"] as const;
 export type EfileSigner = (typeof efileSigners)[number];

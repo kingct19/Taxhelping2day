@@ -1,27 +1,32 @@
 import Link from "next/link";
 import { signDocument } from "@/lib/actions";
 import { firm } from "@/lib/firm";
+import { poaKind, poaPartyLabel, type PoaParty } from "@/lib/intake-forms";
 import type { Profile, SignatureRecord } from "@/lib/types";
 import { SignaturePad } from "@/components/signature-pad";
+import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
 export function PoaPanel({
   profile,
   signed,
+  party = "taxpayer",
   readOnly = false,
 }: {
   profile: Profile;
   signed: SignatureRecord | null;
+  party?: PoaParty;
   readOnly?: boolean;
 }) {
-  const ready = Boolean(profile.name && profile.address && profile.taxIdLast4 && profile.taxYears?.trim());
+  const ready = Boolean(profile.name && profile.address && profile.taxIdLast4 && profile.taxYears?.trim() && (party !== "spouse" || profile.spouseName.trim()));
+  const who = party === "spouse" ? profile.spouseName || "Spouse" : party === "business" ? "The LLC" : profile.name || "Taxpayer";
   return (
-    <section id="poa" className="grid gap-3 rounded-lg border border-border bg-card px-3 py-3">
+    <section id={party === "taxpayer" ? "poa" : `poa-${party}`} className="grid gap-3 rounded-lg border border-border bg-card px-3 py-3">
       <Alert>
-        <AlertTitle>Form 2848</AlertTitle>
+        <AlertTitle>{poaPartyLabel(party)}</AlertTitle>
         <AlertDescription>
-          Your profile fills the taxpayer lines. {firm.representative} is the representative. A drawn signature is accepted by the IRS only when the firm uploads the PDF at IRS.gov/Submit2848. This portal does not send the form to the IRS.
+          {who} is the taxpayer on this Form 2848. {firm.representative} is the representative. A drawn signature is accepted by the IRS only when the firm uploads the PDF at IRS.gov/Submit2848. This portal does not send the form to the IRS.
         </AlertDescription>
       </Alert>
       {signed ? (
@@ -30,7 +35,13 @@ export function PoaPanel({
         </a>
       ) : (
         <form action={readOnly ? undefined : signDocument} className="flex flex-col gap-4">
-          <input type="hidden" name="kind" value="poa" />
+          <input type="hidden" name="kind" value={poaKind(party)} />
+          {party === "spouse" ? (
+            <label className="grid gap-1 text-sm">
+              Spouse Social Security number
+              <Input name="spouseTaxId" inputMode="numeric" autoComplete="off" required minLength={9} maxLength={11} />
+            </label>
+          ) : null}
           <p className="text-sm">
             Tax years covered: {profile.taxYears || "Enter your tax years in your profile"}.{" "}
             <Link href="/portal/profile" className="underline">Edit profile</Link>
@@ -39,7 +50,7 @@ export function PoaPanel({
           <Button type="submit" disabled={readOnly || !ready}>
             Sign Form 2848
           </Button>
-          {!ready ? <p className="text-sm text-muted-foreground">Save your name, address, taxpayer ID, and tax years before signing.</p> : null}
+          {!ready ? <p className="text-sm text-muted-foreground">Save the name, address, taxpayer ID, and tax years before signing.</p> : null}
         </form>
       )}
     </section>

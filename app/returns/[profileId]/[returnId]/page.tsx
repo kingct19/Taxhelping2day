@@ -26,6 +26,7 @@ import { advanceOffer, blockerLines, isReturnTab, sendBackOffer, type ReturnTab 
 import { getReturnWorkflowState } from "@/lib/return-readiness";
 import { taxpayerTypeLabel } from "@/lib/types";
 import { shownStage } from "@/lib/return-workflow";
+import { firmEmailReady } from "@/lib/integrations/resend";
 import { integrationAlerts, quickBooksConnected, quickBooksInvoiceUrl, refreshQuickBooksInvoice } from "@/lib/integrations/sync";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
@@ -103,7 +104,7 @@ export default async function ReviewPage({
     threads,
     messages,
     authors,
-    canRemind: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
+    canRemind: await firmEmailReady(),
     desk: item.desk,
   });
   const clientName = client.name || client.email || "Unnamed customer";

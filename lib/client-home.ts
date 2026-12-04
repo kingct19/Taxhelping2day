@@ -3,7 +3,8 @@ import { clientOwes, type RequestThread } from "@/lib/request-thread";
 import { returnDeliveryMessage } from "@/lib/return-delivery";
 import type { Readiness } from "@/lib/return-readiness";
 import { stageIndex, type Stage } from "@/lib/return-workflow";
-import { documentRequests, documentsForId, documentsForIds, type CatalogLists, type SeasonStage } from "@/lib/season";
+import { documentRequests, documentsForId, documentsForIds, scopeHousehold, type CatalogLists, type SeasonStage } from "@/lib/season";
+import { poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
 import type { IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
 import type { StatusTone } from "@/lib/status-tone";
@@ -408,12 +409,22 @@ export function clientActions(input: {
       });
     }
   }
-  if (input.poaAsked && !input.signatures.some((signature) => signature.kind === "poa")) {
+  for (const party of requiredPoaParties(input.profile)) {
+    if (signedKind(input.signatures, poaKind(party))) continue;
     actions.push({
-      id: "poa",
-      title: "Sign Form 2848",
+      id: party === "taxpayer" ? "poa" : `poa-${party}`,
+      title: party === "taxpayer" ? "Sign Form 2848" : `Sign Form 2848 · ${poaPartyLabel(party)}`,
       detail: "A drawn signature does not file this form with the IRS. The firm submits it separately.",
-      href: "/portal/signatures#poa",
+      href: party === "taxpayer" ? "/portal/signatures#poa" : `/portal/signatures#poa-${party}`,
+      label: "Open",
+    });
+  }
+  if (!signedKind(input.signatures, "bank")) {
+    actions.push({
+      id: "bank",
+      title: "Sign the credit and bank authorization",
+      detail: "Tell us how a refund or a balance due should be handled.",
+      href: "/portal/signatures#bank",
       label: "Open",
     });
   }
@@ -597,7 +608,11 @@ export function requirementCards(input: {
     }
   }
   const fallback = types[0] && isTaxpayerType(types[0]) ? types[0] : input.profile.taxpayerType;
-  const requests = scope === "extras" ? [] : intake.answered ? documentsForIds(types, input.catalog) : documentRequests(fallback);
+  const requests = scope === "extras" ? [] : scopeHousehold(
+    intake.answered ? documentsForIds(types, input.catalog) : documentRequests(fallback),
+    input.profile,
+    intake.needs,
+  );
   const kindUses = new Map<DocumentKind, number>();
   for (const request of requests) kindUses.set(request.kind, (kindUses.get(request.kind) ?? 0) + 1);
   if (scope !== "extras") {

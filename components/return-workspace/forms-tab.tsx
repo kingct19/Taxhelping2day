@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { packetDb, templatePreviewUrls } from "@/lib/docuseal";
 import type { LetterPhase } from "@/lib/engagement";
+import { dataFormReady, poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
 import { packetFiles, packetSigners } from "@/lib/smartdoc-prefill";
 import type { Profile, SignatureRecord } from "@/lib/types";
 
@@ -62,17 +63,6 @@ function letterTone(letter: LetterPhase | undefined): "success" | "destructive" 
   }
 }
 
-function dataReady(profile: Profile): boolean {
-  return Boolean(profile.name.trim() && profile.email.includes("@") && profile.phone.trim() && profile.address.trim());
-}
-
-function poaScope(profile: Profile): string {
-  const parties = ["Taxpayer"];
-  if (profile.spouseName.trim()) parties.push("Spouse");
-  if (profile.taxpayerType === "business") parties.push("LLC business");
-  return parties.join(", ");
-}
-
 function FormRow({ title, detail, status, tone, src, download, children }: { title: string; detail: string; status: string; tone: "success" | "destructive" | "progress" | "warning" | "neutral"; src: string | null; download?: string | null; children?: ReactNode }) {
   return (
     <li className="grid gap-3 px-3 py-3">
@@ -124,7 +114,8 @@ export async function FormsTab({
   signatures: SignatureRecord[];
 }) {
   const poa = signatures.find((item) => item.kind === "poa") ?? null;
-  const ready = dataReady(profile);
+  const bank = signedKind(signatures, "bank");
+  const ready = dataFormReady(profile);
   const db = packetDb();
   const [previews, templatesResult, packetsResult] = await Promise.all([
     templatePreviewUrls(),
@@ -159,21 +150,28 @@ export async function FormsTab({
         <FormRow
           title="Credit and bank authorization"
           detail="How a refund or balance is handled."
-          status="Not started"
-          tone="neutral"
+          status={bank ? "Signed" : "Not started"}
+          tone={bank ? "success" : "warning"}
           src={bankPreview}
+          download={bank ? `/files/signatures/${bank.id}` : null}
         />
         <FormRow title="Engagement letter" detail="The agreement for this return." status={letterLabel(letter)} tone={letterTone(letter)} src={letterPreview} download={letterDownload}>
           <EngagementPacket profileId={profileId} returnId={returnId} email={email} embedded />
         </FormRow>
-        <FormRow
-          title="Power of attorney"
-          detail={`Form 2848 for ${poaScope(profile)}.`}
-          src={poaPreview}
-          status={poa ? "Signed" : "Not started"}
-          tone={poa ? "success" : "neutral"}
-          download={poa ? `/files/signatures/${poa.id}` : null}
-        />
+        {requiredPoaParties(profile).map((party) => {
+          const signed = party === "taxpayer" ? poa : signedKind(signatures, poaKind(party));
+          return (
+            <FormRow
+              key={party}
+              title={poaPartyLabel(party)}
+              detail="Form 2848. The firm submits it to the IRS."
+              src={poaPreview}
+              status={signed ? "Signed" : "Not started"}
+              tone={signed ? "success" : "warning"}
+              download={signed ? `/files/signatures/${signed.id}` : null}
+            />
+          );
+        })}
       </ul>
     </section>
   );

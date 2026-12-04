@@ -175,7 +175,10 @@ export function filingPrompt(record: FilingRecord): string {
     case "accepted":
       return `Deliver the accepted ${filingPhrase(record)} return`;
     case "rejected":
-      return `Correct the rejected ${filingPhrase(record)} return`;
+      if (record.rejectionOwner === "client") {
+        return `Ask the client about the rejected ${filingPhrase(record)} return${record.rejectionCode ? ` (${record.rejectionCode})` : ""}`;
+      }
+      return `Correct the rejected ${filingPhrase(record)} return${record.rejectionCode ? ` (${record.rejectionCode})` : ""}`;
     default: {
       const exhaustive: never = record.status;
       return exhaustive;
