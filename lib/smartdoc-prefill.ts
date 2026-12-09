@@ -5,13 +5,20 @@ export type PrefillProfile = {
   city: string;
   state: string;
   zip: string;
+  phone?: string;
+  spouseName?: string;
 };
 
 function matchField(fieldName: string, profile: PrefillProfile): string | null {
   const key = fieldName.trim().toLowerCase().replace(/\s+/g, " ");
   switch (key) {
     case "email":
+    case "email address":
       return profile.email || null;
+    case "telephone":
+    case "phone":
+    case "phone number":
+      return profile.phone?.trim() || null;
     case "address":
       return profile.address || null;
     case "city":
@@ -31,9 +38,12 @@ function matchField(fieldName: string, profile: PrefillProfile): string | null {
     case "name":
     case "full name":
     case "taxpayer name":
+    case "printed name":
     case "first & last name":
     case "first and last name":
       return profile.name || null;
+    case "second printed name":
+      return profile.spouseName?.trim() || null;
     case "first name":
       return profile.name.trim().split(/\s+/)[0] || null;
     case "last name":

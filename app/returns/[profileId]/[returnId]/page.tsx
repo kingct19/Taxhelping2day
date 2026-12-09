@@ -316,6 +316,8 @@ function ReturnPanel({
           profile={gate.profile}
           letter={gate.letter}
           signatures={gate.signatures}
+          desk={gate.workflow.desk}
+          taxpayerType={gate.workflow.taxpayerType}
         />
       );
     case "documents":

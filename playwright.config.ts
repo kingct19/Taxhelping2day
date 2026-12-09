@@ -3,6 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 loadEnvConfig(process.cwd());
 
+const iPhone = { ...devices["iPhone 13"], defaultBrowserType: "chromium" as const, channel: "chrome" };
+const desktop = { ...devices["Desktop Chrome"], channel: "chrome" };
 const clientEmail = process.env.E2E_CLERK_USER_EMAIL;
 
 export default defineConfig({
@@ -25,7 +27,12 @@ export default defineConfig({
     {
       name: "guest",
       testMatch: /guest\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"] },
+      use: desktop,
+    },
+    {
+      name: "guest-mobile",
+      testMatch: /guest\.spec\.ts/,
+      use: iPhone,
     },
     ...(clientEmail
       ? [
@@ -38,7 +45,16 @@ export default defineConfig({
             testMatch: /portal\.spec\.ts/,
             dependencies: ["setup"],
             use: {
-              ...devices["Desktop Chrome"],
+              ...desktop,
+              storageState: "e2e/.auth/client.json",
+            },
+          },
+          {
+            name: "client-mobile",
+            testMatch: /portal\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...iPhone,
               storageState: "e2e/.auth/client.json",
             },
           },

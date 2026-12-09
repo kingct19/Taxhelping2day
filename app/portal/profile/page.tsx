@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 export default async function ProfilePage() {
   const profile = await requireProfile("client");
-  const catalog = await getStore().getFilingCatalog();
+  const store = getStore();
+  const catalog = await store.getFilingCatalog();
   const selected = profile.filingTypes ?? [profile.taxpayerType];
   const options = catalog.types
     .filter((type) => !type.retired || selected.includes(type.id))
@@ -17,7 +18,7 @@ export default async function ProfilePage() {
     <div className="grid gap-5">
       <header className="grid gap-1">
         <h1 className="font-serif text-3xl">Profile</h1>
-        <p className="text-sm text-muted-foreground">These details fill the forms we prepare. Taxpayer ID is stored encrypted and only the last four digits are shown.</p>
+        <p className="text-sm text-muted-foreground">Name, contact, and taxpayer ID. Each return has its own data form. Taxpayer ID is stored encrypted and only the last four digits are shown.</p>
       </header>
       <section className="rounded-xl bg-card px-4 py-4 ring-1 ring-foreground/10">
         <h2 className="mb-3 text-sm font-medium">Photo</h2>

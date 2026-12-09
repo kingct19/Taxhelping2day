@@ -1,4 +1,5 @@
 import { isOrganizerItem, missingOrganizer, requestsFor, type GateInput } from "@/lib/engagement";
+import { returnDataFormReady } from "@/lib/data-wizard";
 import { intakeGaps } from "@/lib/intake-forms";
 import { filingPlace } from "@/lib/next-action";
 import { clientOwes, staffOwes } from "@/lib/request-thread";
@@ -52,13 +53,13 @@ export function readinessLabel(readiness: Readiness): string {
     case "in_progress":
       return "In progress";
     case "complete":
-      return "Complete";
+      return "Done";
     case "blocked":
       return "Blocked";
     case "needs_attention":
-      return "Needs attention";
+      return "Needs you";
     case "unknown":
-      return "Needs verification";
+      return "Check";
     default: {
       const exhaustive: never = readiness;
       return exhaustive;
@@ -164,7 +165,7 @@ function letterProgress(input: GateInput): string | null {
 }
 
 export function getLetterReadiness(input: GateInput): { readiness: Readiness; detail: string } {
-  const gaps = intakeGaps(input.profile, input.signatures, input.letter);
+  const gaps = intakeGaps(input.profile, input.signatures, input.letter, returnDataFormReady(input.profile, input.workflow.desk, input.workflow.taxpayerType));
   if (gaps.length === 0) return { readiness: "complete", detail: "The client finished the intake forms" };
   const progress = letterProgress(input);
   if (input.letter === "declined") return { readiness: "blocked", detail: progress ?? "The client declined the engagement letter" };
@@ -282,12 +283,12 @@ export function getPaymentReadiness(input: GateInput): { readiness: Readiness; d
   const due = input.letter === "signed" || atLeast(input.workflow.stage, "preparation");
   if (!invoice) {
     return due
-      ? { readiness: "needs_attention", detail: "Save the fee and send the invoice before preparation." }
-      : { readiness: "not_started", detail: "The invoice goes out during intake, before preparation." };
+      ? { readiness: "needs_attention", detail: "Draft the estimate and collect payment before preparation." }
+      : { readiness: "not_started", detail: "The estimate is drafted from the price list, then approved before the client is asked to pay." };
   }
   switch (invoice.status) {
     case "draft":
-      return { readiness: "needs_attention", detail: "The fee is saved. An owner sends the invoice before preparation." };
+      return { readiness: "needs_attention", detail: "The estimate is a draft. Approve it and collect payment before preparation." };
     case "sent":
       return { readiness: "in_progress", detail: "Invoice sent. QuickBooks marks it paid when the balance is zero." };
     case "paid":

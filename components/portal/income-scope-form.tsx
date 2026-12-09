@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { saveIncomeScope } from "@/lib/actions";
 import type { FilingNeed } from "@/lib/filing-needs";
 
@@ -17,12 +18,12 @@ export function IncomeScopeForm({ returnId, needs }: { returnId: string; needs: 
         <p className="mt-1 text-sm text-muted-foreground">Check these only when this return has farm activity or a Schedule K-1.</p>
       </div>
       {options.map((option) => (
-        <label key={option.id} className="flex items-center gap-2 text-sm">
+        <label key={option.id} className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" name="need" value={option.id} defaultChecked={needs.includes(option.id)} />
           {option.label}
         </label>
       ))}
-      <button type="submit" className="w-fit text-sm underline">Save</button>
+      <Button type="submit" className="h-11 w-fit">Save</Button>
     </form>
   );
 }

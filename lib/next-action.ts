@@ -284,10 +284,21 @@ export function clientNext(input: {
   stage: Stage | null;
   intake?: IntakeAnswers;
   catalog?: CatalogLists;
+  dataReady?: boolean;
+  returnId?: string;
 }): NextStep {
-  const stage = seasonFor(input.profile, input.signatures, input.documents, input.intake ?? emptyIntake(), input.catalog);
+  const stage = seasonFor(input.profile, input.signatures, input.documents, input.intake ?? emptyIntake(), input.catalog, undefined, input.dataReady);
   if (stage === "profile" || stage === "scope") {
     return { headline: seasonHeadline(stage), detail: seasonDetail(stage), action: seasonAction(stage), href: seasonHref(stage), urgency: 0 };
+  }
+  if (stage === "letter" && input.dataReady === false && input.returnId) {
+    return {
+      headline: "Complete the data form",
+      detail: "Review the answers for this return. Anything already on file is filled in, and you can change what is different.",
+      action: "Open the data form",
+      href: `/portal/data/${input.returnId}`,
+      urgency: 0,
+    };
   }
   const waiting = owedThreads(input.threads, clientOwes)[0];
   if (waiting?.latest.requestState) {

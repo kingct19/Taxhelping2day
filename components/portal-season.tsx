@@ -6,6 +6,7 @@ import { postMessage } from "@/lib/actions";
 import { clientNext } from "@/lib/next-action";
 import { requestThreads } from "@/lib/request-thread";
 import { engagementLetter, type LetterState } from "@/lib/engagement-letter";
+import { returnDataFormReady } from "@/lib/data-wizard";
 import { emptyIntake } from "@/lib/filing-needs";
 import { seasonFor, type SeasonStage } from "@/lib/season";
 import { getStore } from "@/lib/store";
@@ -57,7 +58,7 @@ function letterCopy(
         headline: next.headline,
         detail: "You opened the engagement letter. Sign it so the firm can collect your documents.",
         action: letter.href ? "Review and sign" : "Finish signing",
-        href: letter.href ?? "/portal/signatures",
+        href: letter.href ?? "/portal/documents",
       };
     case "signed":
       return next;
@@ -102,6 +103,8 @@ export async function PortalSeason({ profileId, readOnly = false }: { profileId:
       stage: item?.stage ?? null,
       intake: item ? { answered: item.desk.intakeAnswered, needs: item.desk.filingNeeds } : emptyIntake(),
       catalog,
+      dataReady: item ? returnDataFormReady(profile, item.desk, item.taxpayerType) : undefined,
+      returnId: item?.id,
     }),
   })).sort((a, b) => a.next.urgency - b.next.urgency);
   const season = seasonFor(
@@ -110,6 +113,8 @@ export async function PortalSeason({ profileId, readOnly = false }: { profileId:
     documents,
     ranked[0].item ? { answered: ranked[0].item.desk.intakeAnswered, needs: ranked[0].item.desk.filingNeeds } : emptyIntake(),
     catalog,
+    undefined,
+    ranked[0].item ? returnDataFormReady(profile, ranked[0].item.desk, ranked[0].item.taxpayerType) : undefined,
   );
   const next = ranked[0].next;
   const current = ranked[0].item;

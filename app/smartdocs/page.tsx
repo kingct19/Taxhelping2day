@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { RememberLink } from "@/components/remember-view";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
+import { AddPracticeDocuments } from "@/components/smartdocs/add-practice-documents";
 import { SmartdocThumb } from "@/components/smartdocs/smartdoc-thumb";
 import { NewSmartdocDialog } from "@/components/smartdocs/new-smartdoc-dialog";
 import { SmartdocRowActions } from "@/components/smartdocs/smartdoc-row-actions";
@@ -10,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { requireProfile } from "@/lib/auth";
 import { builderConfigured } from "@/lib/docuseal-builder";
 import { packetDb, templatePreviewUrls } from "@/lib/docuseal";
+import { bothPartyDocument, bothPartyDocuments, isBothPartyKind } from "@/lib/practice-smartdocs";
 import { getStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -30,11 +32,13 @@ function writtenDate(value: string) {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-export default async function SmartdocsPage({ searchParams }: { searchParams: Promise<{ archived?: string }> }) {
+export default async function SmartdocsPage({ searchParams }: { searchParams: Promise<{ archived?: string; party?: string }> }) {
   await requireProfile("staff");
-  const archived = (await searchParams).archived;
+  const params = await searchParams;
   const saved = decodeView((await cookies()).get(viewCookie.smartdocs)?.value);
-  const archivedView = archived === "1" || (archived === undefined && saved === "1");
+  const view = params.archived === "1" ? "1" : params.party === "both" ? "both" : params.archived === "0" ? "0" : saved ?? "0";
+  const archivedView = view === "1";
+  const bothView = view === "both";
   const db = packetDb();
   const ready = builderConfigured();
   const templates: TemplateRow[] = [];
@@ -58,7 +62,13 @@ export default async function SmartdocsPage({ searchParams }: { searchParams: Pr
       counts.set(packet.template_ref, current);
     }
   }
-  const visible = templates.filter((template) => archivedView === Boolean(template.archived_at));
+  const visible = templates.filter((template) => {
+    if (archivedView) return Boolean(template.archived_at);
+    if (template.archived_at) return false;
+    if (bothView) return isBothPartyKind(template.kind);
+    return true;
+  });
+  const missingPractice = bothPartyDocuments.filter((document) => !templates.some((template) => template.kind === document.kind && template.docuseal_template_id && !template.archived_at)).length;
   const archivedCount = templates.filter((template) => template.archived_at).length;
   const activeCount = templates.length - archivedCount;
   const store = getStore();
@@ -78,13 +88,14 @@ export default async function SmartdocsPage({ searchParams }: { searchParams: Pr
         <div className="max-w-2xl">
           <h1 className="text-base font-semibold">Smartdocs</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Build a document once in DocuSeal, then send that same template to each client.
+            Build a document once in DocuSeal, then send that same template to each client. Engagement letters, payment authorizations, and Form 2848 are signed by the client and the firm.
           </p>
         </div>
         <NewSmartdocDialog disabled={!ready} />
       </header>
       <div className="flex shrink-0 items-center gap-4 border-b px-6 py-3 text-sm">
-        <RememberLink href="/smartdocs" view={viewCookie.smartdocs} value="0" className={archivedView ? "text-muted-foreground" : "font-medium"}>My smartdocs {activeCount}</RememberLink>
+        <RememberLink href="/smartdocs?archived=0" view={viewCookie.smartdocs} value="0" className={!archivedView && !bothView ? "font-medium" : "text-muted-foreground"}>My smartdocs {activeCount}</RememberLink>
+        <RememberLink href="/smartdocs?party=both" view={viewCookie.smartdocs} value="both" className={bothView ? "font-medium" : "text-muted-foreground"}>Firm and client</RememberLink>
         <RememberLink href="/smartdocs?archived=1" view={viewCookie.smartdocs} value="1" className={archivedView ? "font-medium" : "text-muted-foreground"}>Archived smartdocs {archivedCount}</RememberLink>
       </div>
       {!ready ? (
@@ -95,8 +106,9 @@ export default async function SmartdocsPage({ searchParams }: { searchParams: Pr
         </p>
       ) : null}
       <div className="min-h-0 flex-1 overflow-auto px-6 py-4">
+        {bothView ? <AddPracticeDocuments missing={missingPractice} /> : null}
         {visible.length === 0 ? (
-          <LiniqoEmpty {...(archivedView ? liniqo.archive : liniqo.contract)}>{archivedView ? "No archived documents." : "No documents yet."}</LiniqoEmpty>
+          <LiniqoEmpty {...(archivedView ? liniqo.archive : liniqo.contract)}>{archivedView ? "No archived documents." : bothView ? "The engagement letter, payment authorization, and Form 2848 appear here once they are saved." : "No documents yet."}</LiniqoEmpty>
         ) : (
           <Card>
             <CardContent>
@@ -118,7 +130,7 @@ export default async function SmartdocsPage({ searchParams }: { searchParams: Pr
                           <SmartdocThumb src={template.docuseal_template_id ? previews.get(template.docuseal_template_id) ?? null : null} name={template.name} />
                           <div className="min-w-0">
                             <p className="truncate text-sm font-medium">{template.name}</p>
-                            {template.kind === "engagement" ? <p className="text-xs text-muted-foreground">Engagement letter</p> : null}
+                            {bothPartyDocument(template.kind) ? <p className="text-xs text-muted-foreground">Client and firm both sign</p> : null}
                           </div>
                         </div>
                         <p className="text-sm tabular-nums">{count.sent}</p>

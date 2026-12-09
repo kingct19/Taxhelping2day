@@ -16,6 +16,11 @@ vi.mock("next/link", () => ({
     React.createElement("a", { ...omit(props, ["scroll", "prefetch"]), href }, children),
 }));
 
+vi.mock("next/font/google", () => {
+  const font = () => ({ className: "font-script", style: { fontFamily: "cursive" } });
+  return { Great_Vibes: font, Playfair_Display: font, Source_Sans_3: font };
+});
+
 vi.mock("next/image", () => ({
   default: (props: Record<string, unknown>) => React.createElement("img", omit(props, ["priority", "unoptimized"])),
 }));

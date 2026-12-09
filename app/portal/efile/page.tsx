@@ -13,7 +13,7 @@ export default async function EfilePage() {
 
   return (
     <>
-      <Link className="text-sm underline" href="/portal/signatures">All signatures</Link>
+      <Link className="text-sm underline" href="/portal/signatures">Documents</Link>
       <h1 className="font-serif text-3xl">Sign the return</h1>
       <p className="max-w-2xl text-sm text-muted-foreground">Sign the finished return. That signature lets the firm e-file that version.</p>
       {ready.length === 0 ? <p className="text-sm text-muted-foreground">Nothing is waiting for a signature.</p> : null}

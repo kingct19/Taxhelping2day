@@ -4,7 +4,7 @@ import { ReturnActions } from "@/components/return-workspace/return-actions";
 import { shortDate } from "@/lib/return-progress";
 import { readinessLabel, type Readiness } from "@/lib/return-readiness";
 import { stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
-import { stageTone } from "@/lib/status-tone";
+import { readinessTone } from "@/lib/status-tone";
 import type { Invoice, LeadSource, ServiceLine } from "@/lib/types";
 
 type Person = { id: string; name: string };
@@ -140,9 +140,9 @@ export function ReturnHeader({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={stageTone(stage)}>{stages[stage]}</Badge>
-        <Badge variant={readiness === "complete" ? "success" : readiness === "blocked" ? "destructive" : readiness === "needs_attention" || readiness === "unknown" ? "attention" : "neutral"}>{readinessLabel(readiness)}</Badge>
-        {waitingOn ? <Badge variant={waitingOn === "staff" ? "attention" : "warning"}>{waitingLabel(waitingOn)}</Badge> : null}
+        <Badge variant="neutral">{stages[stage]}</Badge>
+        <Badge variant={readinessTone(readiness)}>{readinessLabel(readiness)}</Badge>
+        {waitingOn ? <Badge variant={waitingOn === "staff" ? "warning" : "info"}>{waitingLabel(waitingOn)}</Badge> : null}
         <ReturnActions
           assignAction={assignAction}
           advanceAction={advanceAction}

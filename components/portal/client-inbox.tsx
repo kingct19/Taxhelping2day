@@ -268,6 +268,14 @@ export function ClientInbox({
               <p className="truncate text-xs leading-tight text-muted-foreground">{firmName}</p>
             </div>
           </div>
+          <div className="border-b p-3 md:hidden">
+            <InputGroup className="h-11 bg-transparent">
+              <InputGroupAddon>
+                <SearchIcon className="size-4" />
+              </InputGroupAddon>
+              <InputGroupInput aria-label="Search messages" placeholder="Search messages" value={search} onChange={(event) => setSearch(event.target.value)} />
+            </InputGroup>
+          </div>
           <ScrollArea className="min-h-0 flex-1">
             {messages.length === 0 ? (
               <div className="flex min-h-full flex-col items-center justify-center gap-3 p-8 text-center">

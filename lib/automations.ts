@@ -1,3 +1,4 @@
+import type { BothPartyKind } from "@/lib/practice-smartdocs";
 import { isStage, stageIndex, stageOrder, stages, type Stage } from "@/lib/return-workflow";
 
 export const automationEvents = ["invited", "accepted", "profile_complete", "documents_ready", "efile_signed", "filing_accepted", "return_cancelled"] as const;
@@ -25,6 +26,7 @@ export type Automation = {
   emailBody: string | null;
   addTagId: string | null;
   removeTagId: string | null;
+  smartdocTemplateId: string | null;
   position: number;
 };
 
@@ -63,6 +65,7 @@ export type AutomationDraft = {
   emailBody: string | null;
   addTagId: string | null;
   removeTagId: string | null;
+  smartdocTemplateId: string | null;
   position?: number;
 };
 
@@ -76,7 +79,28 @@ const defaultIds = {
   documentsWait: "a1000000-0000-4000-8000-000000000007",
   leadCheck: "a1000000-0000-4000-8000-000000000008",
   cancelled: "a1000000-0000-4000-8000-000000000009",
+  payment: "a1000000-0000-4000-8000-000000000010",
+  engagement: "a1000000-0000-4000-8000-000000000011",
+  engagementBusiness: "a1000000-0000-4000-8000-000000000012",
+  poa: "a1000000-0000-4000-8000-000000000013",
+  poaSpouse: "a1000000-0000-4000-8000-000000000014",
+  poaBusiness: "a1000000-0000-4000-8000-000000000015",
 } as const;
+
+export const paymentAutomationId = defaultIds.payment;
+
+export const smartdocDefaults = [
+  { id: defaultIds.payment, kind: "payment", name: "Send payment authorization", position: 9 },
+  { id: defaultIds.engagement, kind: "engagement", name: "Send engagement letter", position: 10 },
+  { id: defaultIds.engagementBusiness, kind: "engagement_business", name: "Send business engagement letter", position: 11 },
+  { id: defaultIds.poa, kind: "poa", name: "Send Form 2848, taxpayer", position: 12 },
+  { id: defaultIds.poaSpouse, kind: "poa_spouse", name: "Send Form 2848, spouse", position: 13 },
+  { id: defaultIds.poaBusiness, kind: "poa_business", name: "Send Form 2848, business", position: 14 },
+] as const satisfies readonly { id: string; kind: BothPartyKind; name: string; position: number }[];
+
+export type SmartdocTemplateSeed = { kind: BothPartyKind; templateId: string };
+
+const templateIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function blankRule(input: Pick<Automation, "id" | "name" | "enabled" | "triggerKind" | "position"> & Partial<Automation>): Automation {
   return {
@@ -91,8 +115,56 @@ function blankRule(input: Pick<Automation, "id" | "name" | "enabled" | "triggerK
     emailBody: null,
     addTagId: null,
     removeTagId: null,
+    smartdocTemplateId: null,
     ...input,
   };
+}
+
+function smartdocRule(item: (typeof smartdocDefaults)[number], templateId: string | null): Automation {
+  return blankRule({
+    id: item.id,
+    name: item.name,
+    enabled: true,
+    triggerKind: "entered_stage",
+    stage: "documents",
+    smartdocTemplateId: templateId,
+    position: item.position,
+  });
+}
+
+export function seedSmartdocAutomations(rules: Automation[], templates: SmartdocTemplateSeed[], alreadySeeded: string[]): { rules: Automation[]; seeded: string[]; catchUp: string[] } {
+  const seeded = new Set(alreadySeeded);
+  const catchUp: string[] = [];
+  let next = rules;
+  for (const item of smartdocDefaults) {
+    if (seeded.has(item.id)) continue;
+    const templateId = templates.find((template) => template.kind === item.kind)?.templateId;
+    if (!templateId) continue;
+    const current = next.find((rule) => rule.id === item.id);
+    if (!current) {
+      next = [...next, smartdocRule(item, templateId)];
+      catchUp.push(templateId);
+    } else if (!current.smartdocTemplateId) {
+      next = next.map((rule) => (rule.id === item.id ? { ...rule, smartdocTemplateId: templateId } : rule));
+      catchUp.push(templateId);
+    }
+    seeded.add(item.id);
+  }
+  return { rules: next, seeded: [...seeded], catchUp };
+}
+
+export function bindSmartdocAutomations(rules: Automation[], templates: SmartdocTemplateSeed[]): { rules: Automation[]; catchUp: string[] } {
+  const catchUp: string[] = [];
+  let next = rules;
+  for (const item of smartdocDefaults) {
+    const templateId = templates.find((template) => template.kind === item.kind)?.templateId;
+    if (!templateId) continue;
+    const current = next.find((rule) => rule.id === item.id);
+    if (!current || current.smartdocTemplateId) continue;
+    next = next.map((rule) => (rule.id === item.id ? { ...rule, smartdocTemplateId: templateId } : rule));
+    catchUp.push(templateId);
+  }
+  return { rules: next, catchUp };
 }
 
 export function defaultAutomations(): Automation[] {
@@ -126,6 +198,7 @@ export function defaultAutomations(): Automation[] {
       position: 7,
     }),
     blankRule({ id: defaultIds.cancelled, name: "Return cancelled", enabled: true, triggerKind: "event", event: "return_cancelled", moveToStage: "canceled", position: 8 }),
+    ...smartdocDefaults.map((item) => smartdocRule(item, null)),
   ];
 }
 
@@ -191,18 +264,20 @@ export function triggerSummary(rule: Automation, tagName: (id: string) => string
   }
 }
 
-export function actionSummary(rule: Automation, tagName: (id: string) => string): string {
+export function actionSummary(rule: Automation, tagName: (id: string) => string, documentName: (id: string) => string = () => "a document"): string {
   const parts: string[] = [];
   if (rule.moveToStage) parts.push(`Move to ${stages[rule.moveToStage]}`);
   if (rule.emailSubject) parts.push("Send email");
+  if (rule.smartdocTemplateId) parts.push(`Send ${documentName(rule.smartdocTemplateId)}`);
   if (rule.addTagId) parts.push(`Add ${tagName(rule.addTagId)}`);
   if (rule.removeTagId) parts.push(`Remove ${tagName(rule.removeTagId)}`);
   return parts.join(", ") || "No action";
 }
 
-export function actionKind(rule: Automation): "move" | "email" | "tag" {
+export function actionKind(rule: Automation): "move" | "email" | "document" | "tag" {
   if (rule.moveToStage) return "move";
   if (rule.emailSubject || rule.emailBody) return "email";
+  if (rule.smartdocTemplateId) return "document";
   return "tag";
 }
 
@@ -240,7 +315,9 @@ export function automationFromDraft(draft: AutomationDraft, id: string): Automat
   if ((emailSubject && !emailBody) || (!emailSubject && emailBody)) return "Enter both the email subject and the message.";
   if (emailSubject && emailSubject.length > 200) return "Keep the subject under 200 characters.";
   if (emailBody && emailBody.length > 2000) return "Keep the email under 2,000 characters.";
-  if (!moveToStage && !emailSubject && !draft.addTagId && !draft.removeTagId) return "Add a stage move, an email, or a tag change.";
+  const smartdocTemplateId = draft.smartdocTemplateId?.trim() || null;
+  if (smartdocTemplateId && !templateIdPattern.test(smartdocTemplateId)) return "Choose a document.";
+  if (!moveToStage && !emailSubject && !smartdocTemplateId && !draft.addTagId && !draft.removeTagId) return "Add a stage move, an email, a document, or a tag change.";
   return {
     id,
     name,
@@ -257,6 +334,7 @@ export function automationFromDraft(draft: AutomationDraft, id: string): Automat
     emailBody,
     addTagId: draft.addTagId,
     removeTagId: draft.removeTagId,
+    smartdocTemplateId,
     position: draft.position ?? 0,
   };
 }

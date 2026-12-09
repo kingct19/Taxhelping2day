@@ -274,7 +274,7 @@ export function SeasonDashboard({ files, tasks, now, name }: { files: DashboardF
                         const next = ranges.find((item) => item.id === event.target.value);
                         if (next) setRange(next.id);
                       }}
-                      className="h-8 appearance-none rounded-md bg-muted px-2.5 text-xs font-medium text-foreground outline-none"
+                      className="h-11 appearance-none rounded-md bg-muted px-2.5 text-base font-medium text-foreground outline-none lg:h-8 lg:text-xs"
                     >
                       {ranges.map((item) => (
                         <option key={item.id} value={item.id}>{item.label}</option>

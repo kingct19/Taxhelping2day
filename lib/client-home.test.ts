@@ -256,7 +256,7 @@ describe("clientActions", () => {
     const opened = clientActions({ profile: profile(), signatures: [], letter: "opened", poaAsked: false, files: [] });
     const declined = clientActions({ profile: profile(), signatures: [], letter: "declined", poaAsked: false, files: [] });
     const signed = clientActions({ profile: profile(), signatures: [signature("engagement")], letter: "sent", poaAsked: false, files: [] });
-    expect(sent[0]).toMatchObject({ title: "Open your engagement letter", href: "/portal/signatures" });
+    expect(sent[0]).toMatchObject({ title: "Open your engagement letter", href: "/portal/documents" });
     expect(opened[0]?.title).toBe("Finish signing your engagement letter");
     expect(declined[0]?.title).toBe("The engagement letter was declined");
     expect(signed.map((action) => action.title)).toEqual([
@@ -302,11 +302,11 @@ describe("clientActions", () => {
     });
     expect(actions.map((action) => action.href)).toEqual([
       "/portal/documents?return=return-1#request-req-1",
-      "/portal/signatures",
+      "/portal/documents?return=return-1#finished-return",
       "/portal/messages",
       "/portal#invoice",
-      "/portal/signatures#poa",
-      "/portal/signatures#bank",
+      "/portal/documents",
+      "/portal/documents",
     ]);
     expect(actions[0]?.title).toBe("2024 Individual · W-2s");
     expect(actions[1]?.title).toBe("2024 Individual · Sign Form 8879");

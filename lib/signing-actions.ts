@@ -2,48 +2,15 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireProfile } from "@/lib/auth";
-import { builderConfigured, templateFieldNames, templateRole, type RemoteTemplate } from "@/lib/docuseal-builder";
+import { builderConfigured, templateRole, type RemoteTemplate } from "@/lib/docuseal-builder";
 import { packetDb, signingApi, signingConfigured } from "@/lib/docuseal";
-import { intakeBlocker } from "@/lib/engagement";
+import { addPracticeDocumentsToDocuseal } from "@/lib/practice-documents";
 import { engagementLetterTitle } from "@/lib/engagement-letter";
 import { taxpayerTypeLabel } from "@/lib/types";
-import { letterBeforeIntake } from "@/lib/practice";
-import { requestThreads } from "@/lib/request-thread";
-import { prefillValues } from "@/lib/smartdoc-prefill";
+import { revalidateSigning, sendLoadedSmartdoc, signLink, type CreatedSigner, type SendableTemplate, type SendResult } from "@/lib/smartdoc-delivery";
 import { getStore } from "@/lib/store";
 
 const uuidPattern = /^[0-9a-f-]{36}$/i;
-
-type CreatedSigner = { submission_id?: number; slug?: string; embed_src?: string };
-
-function signLink(signer: CreatedSigner | undefined) {
-  const embed = signer?.embed_src;
-  if (typeof embed === "string") {
-    try {
-      const url = new URL(embed);
-      if (url.protocol === "https:" && (url.hostname === "docuseal.com" || url.hostname.endsWith(".docuseal.com"))) {
-        return url.toString();
-      }
-    } catch {
-      return null;
-    }
-  }
-  const slug = signer?.slug;
-  if (typeof slug === "string" && /^[A-Za-z0-9_-]{6,}$/.test(slug)) return `https://docuseal.com/s/${slug}`;
-  return null;
-}
-
-function revalidateSigning(profileId: string, returnId: string, templateRef?: string) {
-  revalidatePath("/smartdocs");
-  revalidatePath("/portal");
-  revalidatePath("/portal/engagement");
-  revalidatePath(`/contacts/${profileId}`);
-  revalidatePath(`/returns/${profileId}/${returnId}`);
-  if (templateRef) {
-    revalidatePath(`/smartdocs/${templateRef}`);
-    revalidatePath(`/smartdocs/${templateRef}/completions`);
-  }
-}
 
 export async function sendEngagement(profileId: string, returnId: string) {
   await requireProfile("staff");
@@ -108,6 +75,7 @@ export async function createSmartdoc(formData: FormData) {
   const { data, error } = await db.from("signing_templates").insert({ name }).select("id").single();
   if (error) throw error;
   revalidatePath("/smartdocs");
+  revalidatePath("/settings/assignments");
   redirect(`/smartdocs/${data.id}`);
 }
 
@@ -140,6 +108,7 @@ export async function recordSavedTemplate(templateRef: string, docusealId: numbe
   }).eq("id", templateRef);
   if (error) return { error: "Could not store the template." };
   revalidatePath("/smartdocs");
+  revalidatePath("/settings/assignments");
   return {};
 }
 
@@ -153,9 +122,8 @@ export async function setSmartdocArchived(templateRef: string, archived: boolean
   }).eq("id", templateRef);
   if (error) throw error;
   revalidatePath("/smartdocs");
+  revalidatePath("/settings/assignments");
 }
-
-type SendResult = { error: string | null };
 
 function sendFailure(error: unknown) {
   return error instanceof Error && error.message ? error.message : "Could not send the document.";
@@ -168,79 +136,22 @@ async function deliverSmartdoc(templateRef: string, profileId: string, returnId:
   if (!uuidPattern.test(templateRef)) return { error: "Document not found." };
   const templateResult = await db.from("signing_templates").select("id,docuseal_template_id,signer_role,archived_at,kind").eq("id", templateRef).maybeSingle();
   if (templateResult.error) throw templateResult.error;
-  const template = templateResult.data;
+  const template = templateResult.data as SendableTemplate | null;
   if (!template?.docuseal_template_id) return { error: "Save the document in the builder before sending it." };
   if (template.archived_at) return { error: "Restore the document before sending it." };
-  const store = getStore();
-  const [client, returns] = await Promise.all([store.getProfile(profileId), store.listReturns(profileId)]);
-  const item = returns.find((row) => row.id === returnId);
-  if (!item || client?.role !== "client") return { error: "Choose a client and a return." };
-  if (template.kind === "engagement" && !letterBeforeIntake()) {
-    const [team, catalog] = await Promise.all([store.listTeamReturns(), store.getFilingCatalog()]);
-    const workflow = team.find((row) => row.id === returnId && row.profileId === profileId);
-    if (!workflow || workflow.stage === "lead" || workflow.stage === "onboarding") {
-      return { error: "Finish the document review before sending the engagement letter." };
-    }
-    if (workflow.stage === "documents") {
-      const messages = await store.listMessages(profileId);
-      const threads = requestThreads(messages.filter((row) => row.returnId === returnId));
-      const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, "sending the engagement letter", catalog);
-      if (intake) return { error: intake };
-    }
-  }
-  let remote: RemoteTemplate | null = null;
+  return sendLoadedSmartdoc(template, profileId, returnId);
+}
+
+export async function publishPracticeDocuments(): Promise<{ error: string | null }> {
+  await requireProfile("staff");
   try {
-    remote = await signingApi(`/templates/${template.docuseal_template_id}`);
-  } catch {
-    remote = null;
+    const result = await addPracticeDocumentsToDocuseal();
+    revalidatePath("/smartdocs");
+    revalidatePath("/settings/assignments");
+    return { error: result.error };
+  } catch (error) {
+    return { error: sendFailure(error) };
   }
-  const role = remote ? templateRole(remote, template.signer_role) : template.signer_role;
-  const values = remote ? prefillValues(templateFieldNames(remote), client) : {};
-  const { data: packet, error } = await db.from("signing_packets").insert({
-    return_id: returnId,
-    template_id: template.docuseal_template_id,
-    template_ref: template.id,
-    recipient: client.email,
-    sent_at: new Date().toISOString(),
-  }).select("id").single();
-  if (error) throw error;
-  try {
-    const letterTitle = template.kind === "engagement"
-      ? engagementLetterTitle({
-          name: client.name,
-          year: item.taxYear,
-          type: taxpayerTypeLabel(item.taxpayerType).toLowerCase(),
-          entity: item.entity,
-        })
-      : null;
-    const signers = await signingApi("/submissions", {
-      template_id: template.docuseal_template_id,
-      send_email: true,
-      ...(letterTitle ? { message: { subject: letterTitle } } : {}),
-      submitters: [{
-        role,
-        name: client.name,
-        email: client.email,
-        external_id: packet.id,
-        ...(Object.keys(values).length ? { values } : {}),
-      }],
-    });
-    const signer = (signers as CreatedSigner[])[0];
-    const id = signer?.submission_id;
-    if (!Number.isSafeInteger(id)) throw new Error("Unconfirmed submission.");
-    const link = signLink(signer);
-    const update = await db.from("signing_packets").update({
-      submission_id: id,
-      status: "pending",
-      ...(link ? { sign_url: link } : {}),
-    }).eq("id", packet.id).eq("status", "creating");
-    if (update.error) throw update.error;
-  } catch {
-    const result = await db.from("signing_packets").update({ status: "Verify in DocuSeal" }).eq("id", packet.id).eq("status", "creating");
-    if (result.error) throw result.error;
-  }
-  revalidateSigning(profileId, returnId, template.id);
-  return { error: null };
 }
 
 export async function sendSmartdoc(templateRef: string, form: FormData): Promise<SendResult> {
@@ -277,6 +188,7 @@ export async function setEngagementTemplate(templateRef: string) {
   const marked = await db.from("signing_templates").update({ kind: "engagement", updated_at: now }).eq("id", templateRef);
   if (marked.error) throw marked.error;
   revalidatePath("/smartdocs");
+  revalidatePath("/settings/assignments");
   revalidatePath("/contacts");
 }
 

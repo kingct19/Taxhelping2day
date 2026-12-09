@@ -17,11 +17,13 @@ export type PortalReturnItem = {
   review: number;
   complete: number;
   paymentDue?: boolean;
+  intake?: boolean;
   worker: ReturnWorker;
 };
 
 function statusLine(item: PortalReturnItem): string {
   if (item.canceled) return "Canceled";
+  if (item.intake) return "Intake forms";
   const parts: string[] = [];
   if (item.need > 0) parts.push(`${item.need} need files`);
   if (item.review > 0) parts.push(`${item.review} under review`);

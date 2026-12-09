@@ -28,6 +28,7 @@ import {
 } from "@/lib/integrations/rules";
 import { signatureDownloadName } from "@/lib/return-documents";
 import { requestThreads } from "@/lib/request-thread";
+import { estimateForProfile } from "@/lib/fee-schedule";
 import { getStore } from "@/lib/store";
 
 export type PushAlert = {
@@ -366,14 +367,16 @@ export async function draftEngagementInvoice(returnId: string): Promise<void> {
     const existing = (await store.listInvoices(returnId))[0];
     if (existing) return;
     const catalog = await store.getFilingCatalog();
+    const profile = await store.getProfile(item.profileId);
     const typeId = item.filingTypeId || item.taxpayerType;
-    const fee = catalog.types.find((type) => type.id === typeId)?.feeCents ?? null;
+    const estimated = profile ? estimateForProfile(catalog.rates, profile) : null;
+    const fee = estimated ?? catalog.types.find((type) => type.id === typeId)?.feeCents ?? null;
     if (!fee) return;
     await store.saveInvoice({
       returnId,
       amountCents: fee,
       status: "draft",
-      instructions: "The firm reviews this invoice in QuickBooks before it is emailed.",
+      instructions: "Draft estimate from the price list. Approve it before the client is asked to pay.",
     });
     await syncInvoiceDraft(returnId);
   } catch (error) {

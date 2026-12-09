@@ -1,3 +1,4 @@
+import { dataFormReady as intakeRecordReady } from "@/lib/client-intake";
 import type { LetterPhase } from "@/lib/engagement";
 import type { Profile, SignatureKind, SignatureRecord } from "@/lib/types";
 
@@ -48,8 +49,8 @@ export function requiredPoaParties(profile: Pick<Profile, "spouseName" | "taxpay
   return parties;
 }
 
-export function dataFormReady(profile: Pick<Profile, "name" | "email" | "phone" | "address">): boolean {
-  return Boolean(profile.name.trim() && profile.email.includes("@") && profile.phone.trim() && profile.address.trim());
+export function dataFormReady(profile: Pick<Profile, "name" | "email" | "phone" | "address" | "taxpayerType" | "spouseName" | "filingTypes" | "intake">): boolean {
+  return intakeRecordReady(profile);
 }
 
 export function signedKind(signatures: SignatureRecord[], kind: SignatureKind): SignatureRecord | null {
@@ -59,12 +60,13 @@ export function signedKind(signatures: SignatureRecord[], kind: SignatureKind): 
 export type IntakeGap = "Data form" | "Credit and bank authorization" | "Engagement letter" | "Taxpayer power of attorney" | "Spouse power of attorney" | "LLC power of attorney";
 
 export function intakeGaps(
-  profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType">,
+  profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType" | "filingTypes" | "intake">,
   signatures: SignatureRecord[],
   letter?: LetterPhase,
+  dataReady?: boolean,
 ): IntakeGap[] {
   const gaps: IntakeGap[] = [];
-  if (!dataFormReady(profile)) gaps.push("Data form");
+  if (!(dataReady ?? dataFormReady(profile))) gaps.push("Data form");
   if (!signedKind(signatures, "bank")) gaps.push("Credit and bank authorization");
   const letterSigned = Boolean(signedKind(signatures, "engagement") || letter === "signed");
   if (!letterSigned) gaps.push("Engagement letter");
@@ -75,19 +77,21 @@ export function intakeGaps(
 }
 
 export function intakeFormsComplete(
-  profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType">,
+  profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType" | "filingTypes" | "intake">,
   signatures: SignatureRecord[],
   letter?: LetterPhase,
+  dataReady?: boolean,
 ): boolean {
-  return intakeGaps(profile, signatures, letter).length === 0;
+  return intakeGaps(profile, signatures, letter, dataReady).length === 0;
 }
 
 export function intakeFormGap(
-  profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType">,
+  profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType" | "filingTypes" | "intake">,
   signatures: SignatureRecord[],
   letter?: LetterPhase,
+  dataReady?: boolean,
 ): string | null {
-  const [gap] = intakeGaps(profile, signatures, letter);
+  const [gap] = intakeGaps(profile, signatures, letter, dataReady);
   if (!gap) return null;
   return `Finish the ${gap.toLowerCase()} before preparation.`;
 }

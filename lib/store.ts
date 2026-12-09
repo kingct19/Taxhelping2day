@@ -27,7 +27,9 @@ import {
   remoteSaveTag,
   remoteSetAutomationEnabled,
 } from "@/lib/automation-data";
-import type { Automation, AutomationFire, FirmTag, ReturnTag } from "@/lib/automations";
+import { bindSmartdocAutomations, paymentAutomationId, seedSmartdocAutomations, type Automation, type AutomationFire, type FirmTag, type ReturnTag, type SmartdocTemplateSeed } from "@/lib/automations";
+import { readableAssignments, type PracticeAssignments } from "@/lib/assignments";
+import { signatureFingerprint } from "@/lib/firm-autosign";
 import { avatarContentType, avatarExtension, avatarMime, avatarStorageKey, safeAvatarPath } from "@/lib/avatar";
 import { blankConversation, conversationFromSupabase, normalizeConversation, normalizeMessage, parseAttachments, parseDelivery } from "@/lib/conversation";
 import { defaultSuggestions } from "@/lib/inbox-view";
@@ -36,6 +38,7 @@ import { randomBytes, randomUUID } from "crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "fs/promises";
 import path from "path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { emptySecrets, mergeSecrets, publicIntake, sealIntake, secretsFromUnknown, type IntakeSecrets } from "@/lib/client-intake";
 import { decryptText, encryptText, hashToken, last4 } from "@/lib/crypto";
 import { staffEmails } from "@/lib/firm";
 import { applyTeammateUpdate, startingRank, type StaffRank, type StaffStatus } from "@/lib/teammates";
@@ -71,7 +74,7 @@ import { parseNotificationPrefs, type NotificationMail, type NotificationMailCha
 import { defaultSignInMethods, parseSignInMethods, readableSignInMethods, signInMethodsError, type SignInMethods } from "@/lib/sign-in-methods";
 import { normalizeFiling, orderedFilingTypes, taskKinds } from "@/lib/types";
 
-type StoredProfile = Profile & { taxIdEncrypted: string | null };
+type StoredProfile = Profile & { taxIdEncrypted: string | null; intakeSecrets?: IntakeSecrets };
 
 type StoredDocument = DocumentRecord & { storagePath: string };
 type StoredSignature = SignatureRecord & { storagePath: string };
@@ -106,6 +109,24 @@ type Database = {
   returnTags: ReturnTag[];
   automations: Automation[];
   automationFires: AutomationFire[];
+  smartdocAutomationSeeded?: boolean;
+  smartdocRuleIds?: string[];
+  assignments?: PracticeAssignments;
+  firmSignatureAudits?: FirmSignatureAudit[];
+};
+
+export type FirmSignatureAudit = {
+  id: string;
+  signedAt: string;
+  signerName: string;
+  signerEmail: string;
+  documentName: string;
+  templateRef: string;
+  returnId: string;
+  packetId: string;
+  submissionId: number | null;
+  signatureSha256: string;
+  dateLabel: string;
 };
 
 export type Store = {
@@ -125,6 +146,9 @@ export type Store = {
   saveFilingCatalog(catalog: FilingCatalog): Promise<void>;
   getOfficeHours(): Promise<{ saved: boolean; hours: OfficeHours }>;
   saveOfficeHours(hours: OfficeHours): Promise<void>;
+  getAssignments(): Promise<PracticeAssignments>;
+  saveAssignments(assignments: PracticeAssignments): Promise<void>;
+  recordFirmSignature(input: Omit<FirmSignatureAudit, "id">, png: Buffer): Promise<void>;
   getSignInMethods(): Promise<SignInMethods>;
   saveSignInMethods(methods: SignInMethods): Promise<void>;
   ensureStaff(): Promise<void>;
@@ -137,6 +161,8 @@ export type Store = {
   saveAvatar(input: { profileId: string; contentType: string; bytes: Buffer }): Promise<Profile>;
   clearAvatar(profileId: string): Promise<Profile | null>;
   readAvatar(profileId: string): Promise<{ contentType: string; bytes: Buffer } | null>;
+  saveRepresentativeSignature(bytes: Buffer): Promise<void>;
+  readRepresentativeSignature(): Promise<Buffer | null>;
   issueToken(profileId: string): Promise<string>;
   consumeToken(raw: string): Promise<Profile | null>;
   listDocuments(profileId: string): Promise<DocumentRecord[]>;
@@ -209,6 +235,8 @@ export type Store = {
   setAutomationEnabled(id: string, enabled: boolean): Promise<void>;
   automationFired(automationId: string, returnId: string, triggerKey: string): Promise<boolean>;
   recordAutomationFire(automationId: string, returnId: string, triggerKey: string): Promise<void>;
+  planSmartdocAutomations(templates: SmartdocTemplateSeed[]): Promise<{ catchUp: string[] }>;
+  commitSmartdocAutomations(templates: SmartdocTemplateSeed[]): Promise<void>;
   stampStageEntered(id: string): Promise<string>;
   markPortalAccepted(profileId: string): Promise<boolean>;
   getNotificationPrefs(profileId: string): Promise<NotificationPrefs>;
@@ -258,7 +286,26 @@ function readDb(raw: string): Database {
     signInMethods: parseSignInMethods(parsed.signInMethods) ?? undefined,
     notificationPrefs: parsed.notificationPrefs ?? {},
     notificationMail: parsed.notificationMail ?? [],
+    smartdocAutomationSeeded: parsed.smartdocAutomationSeeded === true,
+    smartdocRuleIds: Array.isArray(parsed.smartdocRuleIds) ? parsed.smartdocRuleIds.filter((id): id is string => typeof id === "string") : [],
+    assignments: readableAssignments(parsed.assignments),
+    firmSignatureAudits: readableAudits(parsed.firmSignatureAudits),
   };
+}
+
+function readableAudits(value: unknown): FirmSignatureAudit[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is FirmSignatureAudit => {
+    if (!item || typeof item !== "object") return false;
+    const row = item as Partial<FirmSignatureAudit>;
+    return typeof row.id === "string" && typeof row.signedAt === "string" && typeof row.signatureSha256 === "string" && typeof row.packetId === "string";
+  });
+}
+
+function rememberedSmartdocRules(db: Database): string[] {
+  const ids = new Set(db.smartdocRuleIds ?? []);
+  if (db.smartdocAutomationSeeded) ids.add(paymentAutomationId);
+  return [...ids];
 }
 
 function publicMessage(row: Message): Message {
@@ -321,9 +368,10 @@ function omit<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K>
 }
 
 function publicProfile(profile: StoredProfile): Profile {
-  const next = omit(profile, "taxIdEncrypted");
+  const next = omit(omit(profile, "taxIdEncrypted"), "intakeSecrets");
   return {
     ...next,
+    intake: publicIntake(profile.intake),
     starred: profile.starred ?? false,
     snoozedUntil: profile.snoozedUntil ?? null,
     avatarPath: profile.avatarPath ?? null,
@@ -416,6 +464,8 @@ function blankProfile(email: string, role: Role, name = ""): StoredProfile {
     taxIdEncrypted: null,
     spouseName: "",
     taxYears: "",
+    intake: publicIntake(null),
+    intakeSecrets: emptySecrets(),
     createdAt: new Date().toISOString(),
     starred: false,
     snoozedUntil: null,
@@ -490,6 +540,10 @@ const localStore: Store = {
       if (patch.filingTypes !== undefined) profile.filingTypes = orderedFilingTypes(patch.filingTypes);
       profile.spouseName = patch.spouseName;
       profile.taxYears = patch.taxYears;
+      if (patch.intake) profile.intake = publicIntake(patch.intake);
+      if (patch.intake || patch.intakeSecretInput) {
+        profile.intakeSecrets = mergeSecrets(profile.intakeSecrets, patch.intakeSecretInput, encryptText);
+      }
       if (patch.taxId) {
         const digits = patch.taxId.replace(/\D/g, "");
         profile.taxIdEncrypted = encryptText(digits);
@@ -536,6 +590,18 @@ const localStore: Store = {
         return null;
       }
     });
+  },
+  async saveRepresentativeSignature(bytes) {
+    if (bytes.length < 80 || bytes.length > 500_000) throw new Error("Draw the signature again.");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(path.join(dataDir, "representative-signature.png"), bytes);
+  },
+  async readRepresentativeSignature() {
+    try {
+      return await readFile(path.join(dataDir, "representative-signature.png"));
+    } catch {
+      return null;
+    }
   },
   async issueToken(profileId) {
     const raw = randomBytes(32).toString("hex");
@@ -810,8 +876,12 @@ const localStore: Store = {
         item.taxYear === input.taxYear && (item.filingTypeId || item.taxpayerType) === filingTypeId &&
         item.entity.toLowerCase() === input.entity.toLowerCase());
       if (!exists) {
+        const handoff = readableAssignments(db.assignments);
+        const activeStaff = new Set(db.profiles.filter((person) => person.role === "staff" && person.staffStatus === "active").map((person) => person.id));
         db.returns.push({
           ...initialWorkflow,
+          owner: handoff.preparerId && activeStaff.has(handoff.preparerId) ? handoff.preparerId : null,
+          reviewerId: handoff.reviewerId && activeStaff.has(handoff.reviewerId) ? handoff.reviewerId : null,
           profileId: input.profileId,
           taxYear: input.taxYear,
           entity: input.entity,
@@ -845,6 +915,27 @@ const localStore: Store = {
     if (!parsed) throw new Error("Could not read those hours.");
     await withDb(true, (db) => {
       db.officeHours = parsed;
+    });
+  },
+  async getAssignments() {
+    return withDb(false, (db) => readableAssignments(db.assignments));
+  },
+  async saveAssignments(assignments) {
+    const parsed = readableAssignments(assignments);
+    await withDb(true, (db) => {
+      db.assignments = parsed;
+    });
+  },
+  async recordFirmSignature(input, png) {
+    const signatureSha256 = signatureFingerprint(png);
+    const auditDir = path.join(dataDir, "firm-signature-audits");
+    await mkdir(auditDir, { recursive: true });
+    await writeFile(path.join(auditDir, `${signatureSha256}.png`), png);
+    await withDb(true, (db) => {
+      const audits = db.firmSignatureAudits ?? [];
+      if (audits.some((item) => item.packetId === input.packetId)) return;
+      audits.push({ ...input, id: randomUUID(), signatureSha256 });
+      db.firmSignatureAudits = audits;
     });
   },
   async getSignInMethods() {
@@ -976,6 +1067,20 @@ const localStore: Store = {
   async listAutomations() {
     return withDb(false, localListAutomations);
   },
+  async planSmartdocAutomations(templates) {
+    return withDb(false, (db) => {
+      const plan = seedSmartdocAutomations(db.automations, templates, rememberedSmartdocRules(db));
+      return { catchUp: plan.catchUp };
+    });
+  },
+  async commitSmartdocAutomations(templates) {
+    await withDb(true, (db) => {
+      const plan = seedSmartdocAutomations(db.automations, templates, rememberedSmartdocRules(db));
+      db.automations = plan.rules.map((rule) => ({ ...rule, smartdocTemplateId: rule.smartdocTemplateId ?? null }));
+      db.smartdocRuleIds = plan.seeded;
+      db.smartdocAutomationSeeded = plan.seeded.includes(paymentAutomationId);
+    });
+  },
   async saveAutomation(rule) {
     await withDb(true, (db) => localSaveAutomation(db, rule));
   },
@@ -1080,6 +1185,7 @@ type ProfileRow = {
   starred?: boolean | null;
   snoozed_until?: string | null;
   tax_years: string;
+  intake?: unknown;
   avatar_path?: string | null;
   portal_accepted_at?: string | null;
   staff_rank?: StaffRank | null;
@@ -1103,6 +1209,7 @@ function fromRow(row: ProfileRow): Profile {
     taxIdLast4: row.tax_id_last4,
     spouseName: row.spouse_name,
     taxYears: row.tax_years,
+    intake: publicIntake(row.intake),
     createdAt: row.created_at,
     starred: Boolean(row.starred),
     snoozedUntil: row.snoozed_until ?? null,
@@ -1170,7 +1277,7 @@ function supabaseStore(client: SupabaseClient): Store {
       return fromRow(data as ProfileRow);
     },
     async updateProfile(id, patch) {
-      const update: Record<string, string | string[] | null> = {
+      const update: Record<string, unknown> = {
         name: patch.name,
         phone: patch.phone,
         address: patch.address,
@@ -1182,6 +1289,15 @@ function supabaseStore(client: SupabaseClient): Store {
         spouse_name: patch.spouseName,
         tax_years: patch.taxYears,
       };
+      if (patch.intake || patch.intakeSecretInput) {
+        const existing = await client.from("profiles").select("intake").eq("id", id).maybeSingle();
+        if (existing.error) throw new Error(existing.error.message);
+        const stored = existing.data as { intake?: unknown } | null;
+        update.intake = sealIntake(
+          publicIntake(patch.intake ?? stored?.intake),
+          mergeSecrets(secretsFromUnknown(stored?.intake), patch.intakeSecretInput, encryptText),
+        );
+      }
       if (patch.taxId) {
         const digits = patch.taxId.replace(/\D/g, "");
         update.tax_id_encrypted = encryptText(digits);
@@ -1224,6 +1340,16 @@ function supabaseStore(client: SupabaseClient): Store {
       const file = await client.storage.from(bucket).download(relative);
       if (file.error || !file.data) return null;
       return { contentType: avatarMime(relative), bytes: Buffer.from(await file.data.arrayBuffer()) };
+    },
+    async saveRepresentativeSignature(bytes) {
+      if (bytes.length < 80 || bytes.length > 500_000) throw new Error("Draw the signature again.");
+      const upload = await client.storage.from(bucket).upload("firm/representative-signature.png", bytes, { contentType: "image/png", upsert: true });
+      if (upload.error) throw new Error(upload.error.message);
+    },
+    async readRepresentativeSignature() {
+      const file = await client.storage.from(bucket).download("firm/representative-signature.png");
+      if (file.error || !file.data) return null;
+      return Buffer.from(await file.data.arrayBuffer());
     },
     async issueToken(profileId) {
       const raw = randomBytes(32).toString("hex");
@@ -1675,12 +1801,15 @@ function supabaseStore(client: SupabaseClient): Store {
       return (data as TaxReturn[]).map((item) => ({ ...item, returnVersion: item.returnVersion ?? 1 }));
     },
     async createReturn(input) {
+      const handoff = await this.getAssignments();
       const { error } = await client.from("tax_returns").insert({
         profile_id: input.profileId, tax_year: input.taxYear,
         entity: input.entity, taxpayer_type: input.taxpayerType,
         filing_type_id: input.filingTypeId || input.taxpayerType,
         stage: "lead", source: input.source ?? "inquiry", services: input.services ?? [],
         stage_entered_at: new Date().toISOString(),
+        ...(handoff.preparerId ? { owner_id: handoff.preparerId } : {}),
+        ...(handoff.reviewerId ? { reviewer_id: handoff.reviewerId } : {}),
       });
       if (error && error.code !== "23505") throw new Error(error.message);
     },
@@ -1705,6 +1834,37 @@ function supabaseStore(client: SupabaseClient): Store {
       if (!parsed) throw new Error("Could not read those hours.");
       const { error } = await client.from("office_hours").upsert({ id: "firm", hours: parsed, updated_at: new Date().toISOString() });
       if (error) throw new Error(error.message);
+    },
+    async getAssignments() {
+      const { data, error } = await client.from("practice_assignments").select("assignments").eq("id", "firm").maybeSingle();
+      if (error) {
+        if (error.code === "PGRST205" || error.code === "42P01") return readableAssignments(null);
+        throw new Error(error.message);
+      }
+      return readableAssignments(data?.assignments);
+    },
+    async saveAssignments(assignments) {
+      const parsed = readableAssignments(assignments);
+      const { error } = await client.from("practice_assignments").upsert({ id: "firm", assignments: parsed, updated_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+    },
+    async recordFirmSignature(input, png) {
+      const signatureSha256 = signatureFingerprint(png);
+      await client.storage.from(bucket).upload(`firm/signature-audits/${signatureSha256}.png`, png, { contentType: "image/png", upsert: true });
+      const { error } = await client.from("firm_signature_audits").insert({
+        id: randomUUID(),
+        signed_at: input.signedAt,
+        signer_name: input.signerName,
+        signer_email: input.signerEmail,
+        document_name: input.documentName,
+        template_ref: input.templateRef,
+        return_id: input.returnId,
+        packet_id: input.packetId,
+        submission_id: input.submissionId,
+        signature_sha256: signatureSha256,
+        date_label: input.dateLabel,
+      });
+      if (error && error.code !== "PGRST205" && error.code !== "42P01") throw new Error(error.message);
     },
     async getSignInMethods() {
       const { data, error } = await client.from("sign_in_methods").select("methods").eq("id", "firm").maybeSingle();
@@ -1856,6 +2016,18 @@ function supabaseStore(client: SupabaseClient): Store {
     },
     async listAutomations() {
       return remoteListAutomations(client);
+    },
+    async planSmartdocAutomations(templates) {
+      const rules = await remoteListAutomations(client);
+      return { catchUp: bindSmartdocAutomations(rules, templates).catchUp };
+    },
+    async commitSmartdocAutomations(templates) {
+      const rules = await remoteListAutomations(client);
+      const bound = bindSmartdocAutomations(rules, templates);
+      for (const rule of bound.rules) {
+        const previous = rules.find((item) => item.id === rule.id);
+        if (previous && previous.smartdocTemplateId !== rule.smartdocTemplateId) await remoteSaveAutomation(client, rule);
+      }
     },
     async saveAutomation(rule) {
       await remoteSaveAutomation(client, rule);

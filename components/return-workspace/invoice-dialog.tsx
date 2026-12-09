@@ -33,7 +33,7 @@ export function InvoiceDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Invoice</DialogTitle>
-          <DialogDescription>The invoice goes out during intake, before preparation.</DialogDescription>
+          <DialogDescription>Approve the draft estimate, then collect payment before preparation.</DialogDescription>
         </DialogHeader>
         <InvoiceForm profileId={profileId} returnId={returnId} invoice={invoice} quickBooks={quickBooks} quickBooksHref={quickBooksHref} canSendInvoice={canSendInvoice} />
       </DialogContent>

@@ -1,3 +1,4 @@
+import type { ClientIntake, IntakeSecretInput } from "@/lib/client-intake";
 import type { StaffRank, StaffStatus } from "@/lib/teammates";
 
 export const taxpayerTypes = ["individual", "business", "nonprofit"] as const;
@@ -127,6 +128,7 @@ export type Profile = {
   snoozedUntil: string | null;
   avatarPath: string | null;
   portalAcceptedAt: string | null;
+  intake?: ClientIntake;
 };
 
 export type ProfileUpdate = {
@@ -141,6 +143,8 @@ export type ProfileUpdate = {
   spouseName: string;
   taxYears: string;
   taxId?: string;
+  intake?: ClientIntake;
+  intakeSecretInput?: IntakeSecretInput;
 };
 
 export type DocumentRecord = {

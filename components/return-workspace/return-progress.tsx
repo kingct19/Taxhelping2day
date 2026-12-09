@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
+import { stepDescriptionClass, stepIndicatorClass, stepTextClass } from "@/components/step-appearance";
 import { LinkPendingMark } from "@/components/ui/button";
 import { Stepper, StepperDescription, StepperIndicator, StepperItem, StepperLabel, StepperList, StepperTrigger } from "@/components/ui/stepper";
 import { Clock } from "@/lib/icons";
-import { readinessLabel, type Readiness, type StageReadiness } from "@/lib/return-readiness";
+import { readinessLabel, type StageReadiness } from "@/lib/return-readiness";
 import { returnTabHref } from "@/lib/return-progress";
+import { stepMark } from "@/lib/status-tone";
 import type { Stage } from "@/lib/return-workflow";
 import type { InvoiceStatus } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 function activeStepId(steps: StageReadiness[], operational: Stage): string | null {
   switch (operational) {
@@ -34,23 +35,6 @@ function activeStepId(steps: StageReadiness[], operational: Stage): string | nul
       return steps.find((step) => step.stage === operational)?.id ?? null;
     default: {
       const exhaustive: never = operational;
-      return exhaustive;
-    }
-  }
-}
-
-function isProblem(readiness: Readiness): boolean {
-  switch (readiness) {
-    case "blocked":
-    case "needs_attention":
-      return true;
-    case "not_started":
-    case "in_progress":
-    case "complete":
-    case "unknown":
-      return false;
-    default: {
-      const exhaustive: never = readiness;
       return exhaustive;
     }
   }
@@ -94,28 +78,22 @@ export function ReturnProgress({
     <Stepper value={stepperValue} steps={stepperSteps} orientation="horizontal" className="gap-0">
       <StepperList aria-label="Return progress" className="pb-0">
         {steps.map((step, index) => {
-          const problem = isProblem(step.readiness);
-          const finished = step.readiness === "complete";
-          const passed = finished && currentIndex >= 0 && index < currentIndex;
-          const waitingOnPayment = step.id === "payment" && step.readiness === "in_progress";
-          const doneMark = "border-emerald-600/20 bg-emerald-500/15 text-emerald-900 shadow-none group-hover:border-emerald-600/30 group-data-[state=completed]:border-emerald-600/20 group-data-[state=completed]:bg-emerald-500/15 group-data-[state=completed]:text-emerald-900 group-data-[position=previous]:text-emerald-900 dark:border-emerald-400/30 dark:bg-emerald-400/25 dark:text-emerald-200 dark:group-data-[state=completed]:border-emerald-400/30 dark:group-data-[state=completed]:bg-emerald-400/25 dark:group-data-[state=completed]:text-emerald-200 dark:group-data-[position=previous]:text-emerald-200";
-          const problemMark = "border-rose-700/20 bg-rose-500/15 text-rose-900 shadow-none group-hover:border-rose-700/30 group-data-[state=error]:border-rose-700/20 group-data-[state=error]:bg-rose-500/15 group-data-[state=error]:text-rose-900 dark:border-rose-300/25 dark:bg-rose-400/20 dark:text-rose-100 dark:group-data-[state=error]:border-rose-300/25 dark:group-data-[state=error]:bg-rose-400/20 dark:group-data-[state=error]:text-rose-100";
-          const problemText = "data-[state=error]:text-rose-900 hover:data-[state=error]:text-rose-950 dark:data-[state=error]:text-rose-200 dark:hover:data-[state=error]:text-rose-100";
+          const mark = stepMark(step.id, step.readiness);
+          const passed = mark === "done" && currentIndex >= 0 && index < currentIndex;
+          const text = stepTextClass(mark);
           const body = (
             <>
-              <StepperIndicator
-                className={finished ? doneMark : problem ? problemMark : waitingOnPayment ? "border-sky-300 bg-sky-200 text-sky-900 group-hover:border-sky-400 dark:border-sky-400 dark:bg-sky-400/25 dark:text-sky-100" : undefined}
-              >
-                {finished || passed ? "✓" : problem ? "!" : waitingOnPayment ? <Clock /> : index + 1}
+              <StepperIndicator className={stepIndicatorClass(mark)}>
+                {mark === "done" || passed ? "✓" : mark === "blocked" ? "!" : mark === "waiting" ? <Clock /> : index + 1}
               </StepperIndicator>
               <span className="grid gap-0.5">
                 <StepperLabel>{step.label}</StepperLabel>
-                <StepperDescription className={cn(problem && "text-rose-800/80 dark:text-rose-200/80", waitingOnPayment && "text-sky-700 dark:text-sky-200")}>{readinessLabel(step.readiness)}</StepperDescription>
+                <StepperDescription className={stepDescriptionClass(mark)}>{readinessLabel(step.readiness)}</StepperDescription>
               </span>
             </>
           );
           return (
-            <StepperItem key={step.id} value={step.id} completed={passed} error={problem} defaultTrigger={false}>
+            <StepperItem key={step.id} value={step.id} completed={passed} error={mark === "blocked"} defaultTrigger={false}>
               {step.id === "payment" ? (
                 <InvoiceDialog
                   profileId={profileId}
@@ -124,10 +102,10 @@ export function ReturnProgress({
                   quickBooks={quickBooks}
                   quickBooksHref={quickBooksHref}
                   canSendInvoice={canSendInvoice}
-                  trigger={<StepperTrigger type="button" className={cn(problem && problemText, waitingOnPayment && "text-sky-800 hover:text-sky-800 dark:text-sky-200 dark:hover:text-sky-200")}>{body}</StepperTrigger>}
+                  trigger={<StepperTrigger type="button" className={text}>{body}</StepperTrigger>}
                 />
               ) : (
-                <StepperTrigger asChild className={problem ? problemText : undefined}>
+                <StepperTrigger asChild className={text}>
                   <Link href={returnTabHref(profileId, returnId, step.tab)} scroll={false}>
                     {body}
                     <LinkPendingMark />

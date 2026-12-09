@@ -17,7 +17,7 @@ import { stageTone } from "@/lib/status-tone";
 import { taxpayerTypeLabel } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const selectStyle = "h-8 appearance-none rounded-md bg-muted px-2.5 text-xs font-medium text-foreground outline-none";
+const selectStyle = "h-11 appearance-none rounded-md bg-muted px-2.5 text-base font-medium text-foreground outline-none lg:h-8 lg:text-xs";
 
 function waitingLabel(waiting: Exclude<WaitingOn, null>) {
   switch (waiting) {

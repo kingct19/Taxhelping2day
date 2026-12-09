@@ -40,7 +40,7 @@ export default async function EngagementPage() {
 
   return (
     <>
-      <a className="text-sm underline" href="/portal/signatures">All signatures</a>
+      <a className="text-sm underline" href="/portal/signatures">Documents</a>
       <h1 className="font-serif text-3xl">{letter.status === "unsigned" ? "Engagement letter" : letter.title}</h1>
       <Alert>
         <AlertTitle>Documents for signature</AlertTitle>

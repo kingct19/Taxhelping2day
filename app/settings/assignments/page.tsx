@@ -1,14 +1,39 @@
-import { DeskGap } from "@/components/settings/desk-gap";
-import { SettingsField, SettingsSection } from "@/components/settings/settings-section";
-import { firm } from "@/lib/firm";
+import { AssignmentsEditor } from "@/components/settings/assignments-editor";
+import { SettingsFrame } from "@/components/settings/settings-frame";
+import { autoSignForDocuments } from "@/lib/assignments";
+import { requireProfile } from "@/lib/auth";
+import { signatureFingerprint } from "@/lib/firm-autosign";
+import { listSendableSmartdocs } from "@/lib/smartdoc-delivery";
+import { getStore } from "@/lib/store";
+import { isActiveStaff } from "@/lib/teammates";
 
-export default function AssignmentsPage() {
+export const dynamic = "force-dynamic";
+
+export default async function AssignmentsPage() {
+  const actor = await requireProfile("staff");
+  const store = getStore();
+  const [assignments, profiles, signature, documents] = await Promise.all([
+    store.getAssignments(),
+    store.listProfiles(),
+    store.readRepresentativeSignature(),
+    listSendableSmartdocs(),
+  ]);
+  const signable = documents.filter((document) => document.kind !== "payment");
+  const teammates = profiles
+    .filter((person) => isActiveStaff(person))
+    .map((person) => ({ id: person.id, name: person.name, email: person.email }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email));
+  const fingerprint = signature ? signatureFingerprint(signature) : null;
+
   return (
-    <DeskGap title="Assignments" description="Who a file is handed to." detail="The file stays with the practice.">
-      <SettingsSection title="Who works the file" description="The desk does not auto-assign a file to a teammate.">
-        <SettingsField id="assign-lead" label="Practice" value={firm.representative} />
-        <SettingsField id="assign-rule" label="Rule" value="Stays with the practice" hint="Open the file from the inbox. It is not routed to a queue." />
-      </SettingsSection>
-    </DeskGap>
+    <SettingsFrame title="Assignments" description="Who signs for the firm, which documents that signature can sign, and who a new file is handed to.">
+      <AssignmentsEditor
+        initial={{ ...assignments, autoSign: autoSignForDocuments(assignments.autoSign, signable) }}
+        teammates={teammates}
+        owner={actor.staffRank === "owner"}
+        signatureSrc={fingerprint ? `/files/firm-signature?v=${fingerprint.slice(0, 12)}` : null}
+        documents={signable.map((document) => ({ id: document.id, name: document.name }))}
+      />
+    </SettingsFrame>
   );
 }

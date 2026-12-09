@@ -1,9 +1,11 @@
 import { currentUser } from "@clerk/nextjs/server";
 import { AvatarEditor } from "@/components/portal/avatar-editor";
+import { RepresentativeSignatureForm } from "@/components/settings/representative-signature-form";
 import { StaffNameForm } from "@/components/settings/staff-name-form";
 import { SettingsField, SettingsSection } from "@/components/settings/settings-section";
 import { SettingsFrame } from "@/components/settings/settings-frame";
 import { requireProfile } from "@/lib/auth";
+import { getStore } from "@/lib/store";
 import { clerkPersonName } from "@/lib/clerk-photos";
 import { rankLabel, statusLabel } from "@/lib/teammates";
 
@@ -14,6 +16,7 @@ export default async function ProfileSettingsPage() {
   const account = await currentUser();
   const name = profile.name.trim() || (account ? clerkPersonName(account) : "");
   const photo = profile.avatarPath ? `/files/avatars/${profile.id}?v=${encodeURIComponent(profile.avatarPath)}` : null;
+  const representativeSignature = profile.staffRank === "owner" ? await getStore().readRepresentativeSignature() : null;
 
   return (
     <SettingsFrame title="Profile" description="How you appear on the desk.">
@@ -27,6 +30,11 @@ export default async function ProfileSettingsPage() {
         <SettingsField id="profile-role" label="Role" value={rankLabel(profile.staffRank)} />
         <SettingsField id="profile-status" label="Status" value={statusLabel(profile.staffStatus)} />
       </SettingsSection>
+      {profile.staffRank === "owner" ? (
+        <SettingsSection title="Firm signature" description="The practice owner's signature. Form 2848 uses it, and Assignments can apply the same signature to documents the firm no longer signs one by one.">
+          <RepresentativeSignatureForm saved={Boolean(representativeSignature)} />
+        </SettingsSection>
+      ) : null}
       <SettingsSection title="Sign-in" description="How this account gets back into the desk.">
         <SettingsField id="profile-method" label="Method" value="Email code" hint="There is no password on this account." />
       </SettingsSection>

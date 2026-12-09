@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { organizerBody } from "@/lib/engagement";
 import { requestThreads } from "@/lib/request-thread";
-import { emptyDesk, type ReturnDesk } from "@/lib/return-desk";
+import { emptyDesk, preparationChecklist, reviewChecklist, type ReturnDesk } from "@/lib/return-desk";
 import {
   getAuthorizationReadiness,
   getDeliveryReadiness,
@@ -130,13 +130,13 @@ const waived = gate(workflow({ stage: "preparation" }), [
 ]);
 assert.equal(getDocumentReadiness(waived).readiness, "complete");
 
+function finished(items: { key: string; required: boolean }[], at: string) {
+  return Object.fromEntries(items.filter((item) => item.required).map((item) => [item.key, { done: true, at }]));
+}
+
 const preparedDesk: ReturnDesk = {
   ...emptyDesk(),
-  preparationChecks: {
-    income: { done: true, at: "2026-02-01T00:00:00.000Z" },
-    software: { done: true, at: "2026-02-01T00:00:00.000Z" },
-    done: { done: true, at: "2026-02-01T00:00:00.000Z" },
-  },
+  preparationChecks: finished(preparationChecklist("individual"), "2026-02-01T00:00:00.000Z"),
   preparedVersion: 1,
 };
 assert.equal(getPreparationReadiness(gate(workflow({ stage: "review", owner: "staff-1", desk: preparedDesk }))).readiness, "complete");
@@ -161,10 +161,7 @@ assert.equal(getReviewReadiness(gate(workflow({ stage: "review", reviewerId: "re
 
 const approvedDesk: ReturnDesk = {
   ...emptyDesk(),
-  reviewChecks: {
-    income: { done: true, at: "2026-02-03T00:00:00.000Z" },
-    approved: { done: true, at: "2026-02-03T00:00:00.000Z" },
-  },
+  reviewChecks: finished(reviewChecklist("individual"), "2026-02-03T00:00:00.000Z"),
   reviewedVersion: 2,
 };
 assert.equal(getReviewReadiness(gate(workflow({

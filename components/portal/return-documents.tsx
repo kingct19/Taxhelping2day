@@ -36,6 +36,7 @@ function DocumentBody({
   finished = null,
   counts,
   panels,
+  intake = null,
 }: {
   returnId: string;
   defaultTab: DocumentTab;
@@ -51,6 +52,7 @@ function DocumentBody({
   finished?: ReactNode;
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
+  intake?: ReactNode;
 }) {
   const [tab, setTab] = useSavedState<DocumentTab>(`view:portal-tab:${returnId}`, defaultTab, isDocumentTab);
 
@@ -76,31 +78,47 @@ function DocumentBody({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
           <h2 className="font-serif text-2xl">{heading}</h2>
-          <p className="text-sm text-muted-foreground">{summary}</p>
+          {intake ? null : <p className="text-sm text-muted-foreground">{summary}</p>}
         </div>
         {cancel}
       </div>
-      <Tabs
-        value={tab}
-        onValueChange={(value) => {
-          if (isDocumentTab(value)) setTab(value);
-        }}
-        className="gap-5"
-      >
-        <TabsList variant="line" className="relative h-9 w-fit justify-start gap-1">
-          {documentTabs.map((item) => (
-            <TabsTrigger key={item} value={item} className="after:hidden">
-              {labels[item]}
-              <span className="text-muted-foreground">{counts[item]}</span>
-            </TabsTrigger>
-          ))}
-          <TabsIndicator />
-        </TabsList>
-        <ReturnPanelFade panel={tab} mode="wait">
-          {panels[tab]}
-        </ReturnPanelFade>
-      </Tabs>
+      {intake ?? <DocumentTabs tab={tab} setTab={setTab} counts={counts} panels={panels} />}
     </div>
+  );
+}
+
+function DocumentTabs({
+  tab,
+  setTab,
+  counts,
+  panels,
+}: {
+  tab: DocumentTab;
+  setTab: (tab: DocumentTab) => void;
+  counts: Record<DocumentTab, number>;
+  panels: Record<DocumentTab, ReactNode>;
+}) {
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={(value) => {
+        if (isDocumentTab(value)) setTab(value);
+      }}
+      className="gap-5"
+    >
+      <TabsList variant="line" className="relative h-9 w-full max-w-full justify-start gap-1 overflow-x-auto">
+        {documentTabs.map((item) => (
+          <TabsTrigger key={item} value={item} className="shrink-0 after:hidden">
+            {labels[item]}
+            <span className="text-muted-foreground">{counts[item]}</span>
+          </TabsTrigger>
+        ))}
+        <TabsIndicator />
+      </TabsList>
+      <ReturnPanelFade panel={tab} mode="wait">
+        {panels[tab]}
+      </ReturnPanelFade>
+    </Tabs>
   );
 }
 
@@ -119,6 +137,7 @@ export function ReturnDocuments({
   finished = null,
   counts,
   panels,
+  intake = null,
 }: {
   returnId: string;
   defaultTab: DocumentTab;
@@ -134,10 +153,11 @@ export function ReturnDocuments({
   finished?: ReactNode;
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
+  intake?: ReactNode;
 }) {
   return (
     <ReturnPanelFade panel={returnId} mode="wait">
-      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} signed={signed} progress={progress} summary={summary} worker={worker} cancel={cancel} payment={payment} finished={finished} counts={counts} panels={panels} />
+      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} signed={signed} progress={progress} summary={summary} worker={worker} cancel={cancel} payment={payment} finished={finished} counts={counts} panels={panels} intake={intake} />
     </ReturnPanelFade>
   );
 }

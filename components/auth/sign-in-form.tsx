@@ -201,7 +201,7 @@ export function SignInForm({ methods }: { methods: SignInMethods }) {
   }
 
   const googleButton = methods.google && step === "email" ? (
-    <Button className="h-8 w-full" type="button" variant={hasEmail ? "outline" : "default"} disabled={busy} onClick={() => void continueWithGoogle()}>
+    <Button className="h-11 w-full" type="button" variant={hasEmail ? "outline" : "default"} disabled={busy} onClick={() => void continueWithGoogle()}>
       Continue with Google
     </Button>
   ) : null;
@@ -229,7 +229,7 @@ export function SignInForm({ methods }: { methods: SignInMethods }) {
             {fieldError ? <p className="text-xs text-destructive">{fieldError}</p> : null}
           </Field>
           <Field>
-            <Button className="h-8 w-full" type="submit" disabled={busy}>
+            <Button className="h-11 w-full" type="submit" disabled={busy}>
               Sign in to {firm.name}
             </Button>
           </Field>
@@ -279,14 +279,14 @@ export function SignInForm({ methods }: { methods: SignInMethods }) {
             </Field>
             {methods.email_code ? (
               <Field>
-                <Button className="h-8 w-full" type="submit" value="email_code" disabled={busy}>
+                <Button className="h-11 w-full" type="submit" value="email_code" disabled={busy}>
                   {methods.email_link ? "Email me a code" : `Sign in to ${firm.name}`}
                 </Button>
               </Field>
             ) : null}
             {methods.email_link ? (
               <Field>
-                <Button className="h-8 w-full" type="submit" value="email_link" variant={methods.email_code ? "outline" : "default"} disabled={busy}>
+                <Button className="h-11 w-full" type="submit" value="email_link" variant={methods.email_code ? "outline" : "default"} disabled={busy}>
                   {methods.email_code ? "Email me a link" : `Sign in to ${firm.name}`}
                 </Button>
               </Field>

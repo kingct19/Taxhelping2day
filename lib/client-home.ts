@@ -249,7 +249,7 @@ function letterOutstanding(letter: LetterSnapshot | null, signatures: SignatureR
         id: "engagement",
         title: "Open your engagement letter",
         detail: "The firm sent it. Open it to review and sign. Preparation starts after you sign.",
-        href: "/portal/signatures",
+        href: "/portal/documents",
         label: "Open",
       };
     case "opened":
@@ -257,7 +257,7 @@ function letterOutstanding(letter: LetterSnapshot | null, signatures: SignatureR
         id: "engagement",
         title: "Finish signing your engagement letter",
         detail: "You opened it. Sign it so preparation can start.",
-        href: "/portal/signatures",
+        href: "/portal/documents",
         label: "Open",
       };
     case "declined":
@@ -265,7 +265,7 @@ function letterOutstanding(letter: LetterSnapshot | null, signatures: SignatureR
         id: "engagement",
         title: "The engagement letter was declined",
         detail: "Ask the firm to send a new copy.",
-        href: "/portal/signatures",
+        href: "/portal/documents",
         label: "Open",
       };
     default: {
@@ -382,7 +382,7 @@ export function clientActions(input: {
         id: `efile-${file.id}`,
         title: `${file.label} · Sign Form 8879`,
         detail: `Authorize e-file for version ${file.returnVersion} (${who}). This is separate from the engagement letter.`,
-        href: "/portal/signatures",
+        href: `/portal/documents?return=${file.id}#finished-return`,
         label: "Open",
       });
     }
@@ -415,7 +415,7 @@ export function clientActions(input: {
       id: party === "taxpayer" ? "poa" : `poa-${party}`,
       title: party === "taxpayer" ? "Sign Form 2848" : `Sign Form 2848 · ${poaPartyLabel(party)}`,
       detail: "A drawn signature does not file this form with the IRS. The firm submits it separately.",
-      href: party === "taxpayer" ? "/portal/signatures#poa" : `/portal/signatures#poa-${party}`,
+      href: "/portal/documents",
       label: "Open",
     });
   }
@@ -424,7 +424,7 @@ export function clientActions(input: {
       id: "bank",
       title: "Sign the credit and bank authorization",
       detail: "Tell us how a refund or a balance due should be handled.",
-      href: "/portal/signatures#bank",
+      href: "/portal/documents",
       label: "Open",
     });
   }

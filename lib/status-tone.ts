@@ -1,7 +1,51 @@
+import type { Readiness } from "@/lib/return-readiness";
 import type { Stage } from "@/lib/return-workflow";
 import type { FilingStatus, RequestState } from "@/lib/types";
 
 export type StatusTone = "info" | "progress" | "warning" | "attention" | "accent" | "success" | "neutral" | "destructive";
+
+export function readinessTone(readiness: Readiness): StatusTone {
+  switch (readiness) {
+    case "blocked":
+      return "destructive";
+    case "needs_attention":
+      return "warning";
+    case "in_progress":
+      return "progress";
+    case "unknown":
+      return "attention";
+    case "not_started":
+      return "neutral";
+    case "complete":
+      return "success";
+    default: {
+      const exhaustive: never = readiness;
+      return exhaustive;
+    }
+  }
+}
+
+export type StepMark = "blocked" | "needs_you" | "progress" | "waiting" | "done" | "plain";
+
+export function stepMark(stepId: string, readiness: Readiness): StepMark {
+  switch (readiness) {
+    case "complete":
+      return "done";
+    case "blocked":
+      return "blocked";
+    case "needs_attention":
+      return "needs_you";
+    case "in_progress":
+      return stepId === "payment" ? "waiting" : "progress";
+    case "not_started":
+    case "unknown":
+      return "plain";
+    default: {
+      const exhaustive: never = readiness;
+      return exhaustive;
+    }
+  }
+}
 
 export function stageTone(stage: Stage): StatusTone {
   switch (stage) {

@@ -12,7 +12,7 @@ export default async function PoaPage() {
   return (
     <div className="grid gap-4">
       <header className="grid gap-1">
-        <a className="text-sm underline" href="/portal/signatures">All signatures</a>
+        <a className="text-sm underline" href="/portal/signatures">Documents</a>
         <h1 className="font-serif text-3xl">Power of attorney</h1>
       </header>
       <PoaPanel profile={profile} signed={signed} />

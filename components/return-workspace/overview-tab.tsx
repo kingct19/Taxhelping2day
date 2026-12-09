@@ -3,9 +3,10 @@ import { QuickBooksLogo } from "@/components/logos/quickbooks";
 import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { describeActivity, returnTabHref, shortDate, shortDateTime } from "@/lib/return-progress";
-import type { Readiness, WorkAction, WorkflowState } from "@/lib/return-readiness";
-import type { StatusTone } from "@/lib/status-tone";
+import { activityBadgeVariant, describeActivity, returnTabHref, shortDate, shortDateTime } from "@/lib/return-progress";
+import { readinessLabel, type WorkAction, type WorkflowState } from "@/lib/return-readiness";
+import { readinessTone, type StatusTone } from "@/lib/status-tone";
+import { cn } from "@/lib/utils";
 import type { InvoiceStatus, Message } from "@/lib/types";
 
 function actionVerb(action: WorkAction): string {
@@ -42,8 +43,7 @@ function actionContext(action: WorkAction): string {
                 : action.who;
   const parts = [who];
   if (action.due) parts.push(`due ${shortDate(action.due)}`);
-  if (action.blocking) parts.push("stops the return");
-  else if (action.priority === "low") parts.push("when there is time");
+  if (!action.blocking && action.priority === "low") parts.push("when there is time");
   return parts.join(" · ");
 }
 
@@ -74,22 +74,26 @@ function stepName(id: Step["id"]): string {
   }
 }
 
-function standingPill(readiness: Readiness): { label: string; tone: StatusTone } {
-  switch (readiness) {
-    case "complete":
-      return { label: "Done", tone: "success" };
-    case "needs_attention":
-      return { label: "Needs you", tone: "warning" };
-    case "unknown":
-      return { label: "Check", tone: "attention" };
-    case "blocked":
-      return { label: "Stopped", tone: "destructive" };
-    case "in_progress":
-      return { label: "In progress", tone: "progress" };
-    case "not_started":
-      return { label: "Not yet", tone: "neutral" };
+function standingEdge(tone: StatusTone): string {
+  switch (tone) {
+    case "destructive":
+      return "border-l-rose-600";
+    case "warning":
+      return "border-l-orange-500";
+    case "progress":
+      return "border-l-amber-500";
+    case "attention":
+      return "border-l-violet-500";
+    case "info":
+      return "border-l-blue-500";
+    case "success":
+      return "border-l-emerald-500";
+    case "accent":
+      return "border-l-cyan-500";
+    case "neutral":
+      return "";
     default: {
-      const exhaustive: never = readiness;
+      const exhaustive: never = tone;
       return exhaustive;
     }
   }
@@ -125,14 +129,20 @@ export function OverviewTab({
   const recent = [...messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
   const canceled = state.summary.length === 1 && state.summary[0]?.label === "Status" ? state.summary[0].value : null;
   const waitingMessages = state.summary.find((row) => row.label === "Messages" && row.value !== "Nothing waiting")?.value ?? null;
-  const standing: { id: string; name: string; detail: string | null; label: string; tone: StatusTone }[] = state.stages.map((step) => {
-    const pill = standingPill(step.readiness);
+  const standing: { id: string; name: string; detail: string | null; label: string; tone: StatusTone; quiet: boolean }[] = state.stages.map((step) => {
     const quiet = step.readiness === "complete" || step.readiness === "not_started";
-    return { id: step.id, name: stepName(step.id), detail: quiet ? null : step.detail, ...pill };
+    return {
+      id: step.id,
+      name: stepName(step.id),
+      detail: quiet ? null : step.detail,
+      label: readinessLabel(step.readiness),
+      tone: quiet ? "neutral" : readinessTone(step.readiness),
+      quiet,
+    };
   });
   if (waitingMessages) {
     const afterDocuments = standing.findIndex((row) => row.id === "documents");
-    standing.splice(afterDocuments + 1, 0, { id: "messages", name: "Messages", detail: waitingMessages, label: "Needs you", tone: "warning" });
+    standing.splice(afterDocuments + 1, 0, { id: "messages", name: "Messages", detail: waitingMessages, label: "Needs you", tone: "warning", quiet: false });
   }
 
   return (
@@ -143,17 +153,21 @@ export function OverviewTab({
           <p className="text-sm text-muted-foreground">Nothing is waiting on this return.</p>
         ) : (
           <ul className="grid gap-2">
-            {state.actions.map((action) => {
+            {state.actions.map((action, index) => {
               const detail = actionDetail(action);
+              const variant = index === 0 ? "default" : "outline";
               return (
                 <li key={action.id} className="flex items-start justify-between gap-3 rounded-lg border px-3 py-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium">{action.title}</p>
-                    {detail ? <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{detail}</p> : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium">{action.title}</p>
+                      {action.blocking ? <Badge variant="destructive">Stops the return</Badge> : null}
+                    </div>
+                    {detail ? <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">{detail}</p> : null}
                     <p className="mt-1 text-xs text-muted-foreground">{actionContext(action)}</p>
                   </div>
                   {action.id === "payment" && action.who === "Client" && quickBooksHref ? (
-                    <Button nativeButton={false} size="sm" variant="outline" className="shrink-0" render={<a href={quickBooksHref} target="_blank" rel="noreferrer" />}>
+                    <Button nativeButton={false} size="sm" variant={variant} className="shrink-0" render={<a href={quickBooksHref} target="_blank" rel="noreferrer" />}>
                       <QuickBooksLogo title="" data-icon="inline-start" />
                       Open in QuickBooks
                     </Button>
@@ -166,19 +180,14 @@ export function OverviewTab({
                       quickBooksHref={quickBooksHref}
                       canSendInvoice={canSendInvoice}
                       trigger={
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="shrink-0 bg-background"
-                        >
+                        <Button type="button" size="sm" variant={variant} className="shrink-0">
                           <QuickBooksLogo title="" data-icon="inline-start" />
                           {actionVerb(action)}
                         </Button>
                       }
                     />
                   ) : (
-                    <Button nativeButton={false} size="sm" variant={action.who === "Client" ? "outline" : "default"} className="shrink-0" render={<Link href={action.href} />}>
+                    <Button nativeButton={false} size="sm" variant={variant} className="shrink-0" render={<Link href={action.href} />}>
                       {actionVerb(action)}
                     </Button>
                   )}
@@ -198,9 +207,9 @@ export function OverviewTab({
         ) : (
           <ul className="grid">
             {standing.map((row) => (
-              <li key={row.id} className="flex items-start justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0">
+              <li key={row.id} className={cn("flex items-start justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0", !row.quiet && "border-l-2 pl-2", !row.quiet && standingEdge(row.tone))}>
                 <div className="min-w-0">
-                  <p className="text-sm">{row.name}</p>
+                  <p className={cn("text-sm", row.quiet && "text-muted-foreground")}>{row.name}</p>
                   {row.detail ? <p className="text-xs text-muted-foreground">{row.detail}</p> : null}
                 </div>
                 <Badge variant={row.tone}>{row.label}</Badge>
@@ -223,7 +232,7 @@ export function OverviewTab({
               return (
                 <li key={entry.id} className="grid gap-1 border-t py-2 first:border-t-0 first:pt-0">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge variant="neutral">{described.label}</Badge>
+                    <Badge variant={activityBadgeVariant(described.icon)}>{described.label}</Badge>
                     <span className="text-xs text-muted-foreground">{shortDateTime(entry.createdAt)}</span>
                   </div>
                   <p className="line-clamp-2 text-sm">{entry.body}</p>

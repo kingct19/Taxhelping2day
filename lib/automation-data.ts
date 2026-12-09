@@ -26,7 +26,7 @@ function copyTag(tag: FirmTag): FirmTag {
 }
 
 function copyRule(rule: Automation): Automation {
-  return { ...rule };
+  return { ...rule, smartdocTemplateId: rule.smartdocTemplateId ?? null };
 }
 
 export function emptyAutomationTables(): AutomationTables {
@@ -154,6 +154,7 @@ type RuleRow = {
   email_body: string | null;
   add_tag_id: string | null;
   remove_tag_id: string | null;
+  smartdoc_template_id: string | null;
   position: number;
 };
 
@@ -181,6 +182,7 @@ function ruleFromRow(row: RuleRow): Automation | null {
     emailBody: row.email_body,
     addTagId: row.add_tag_id,
     removeTagId: row.remove_tag_id,
+    smartdocTemplateId: row.smartdoc_template_id ?? null,
     position: row.position,
   };
 }
@@ -202,6 +204,7 @@ function ruleToRow(rule: Automation): RuleRow {
     email_body: rule.emailBody,
     add_tag_id: rule.addTagId,
     remove_tag_id: rule.removeTagId,
+    smartdoc_template_id: rule.smartdocTemplateId,
     position: rule.position,
   };
 }

@@ -75,6 +75,7 @@ export function ReviewTab({
   const back = workflow.stage === "review" || workflow.stage === "approval" || workflow.stage === "filing" ? sendBackOffer(gate) : null;
   const desk = saveReturnDesk.bind(null, profileId, returnId, workflow.revision);
   const checklist = reviewChecklist(gate.workflow.taxpayerType);
+  const reviewPass = workflow.desk.reviewPass;
   const checked = checklist.filter((item) => workflow.desk.reviewChecks[item.key]?.done).length;
   const timing = reviewTiming(workflow.stage);
   const decisions = messages.filter((message) => message.kind === "note" && (message.body.startsWith("Review") || message.body.includes("Form 8879") || message.body.includes("Return version")));
@@ -89,6 +90,7 @@ export function ReviewTab({
         <div>
           <h2 className="text-sm font-medium">Reviewer</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">{review.detail}</p>
+          <p className="mt-1 text-sm text-muted-foreground">Review {reviewPass} of 5. A failed pass returns the file to preparation with notes. Only a passed review can move on to the client signature.</p>
           {timing === "early" ? <p className="mt-1 text-sm text-muted-foreground">Submit the return from Preparation first.</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">

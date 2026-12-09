@@ -1,7 +1,7 @@
 import type { LetterPhase } from "@/lib/engagement";
 import { shortDateTime } from "@/lib/return-progress";
 import type { PacketSigner } from "@/lib/smartdoc-prefill";
-import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 
 export function signingPhase(status: string, signer: PacketSigner | undefined): Exclude<LetterPhase, "unsigned"> {
   if (status === "completed" || signer?.status === "completed" || signer?.completedAt) return "signed";
@@ -31,35 +31,53 @@ export function letterPhaseLabel(phase: Exclude<LetterPhase, "unsigned">): strin
   return phaseLabel(phase);
 }
 
+export type LetterLogLine = { label: "Sent" | "Opened"; at: string };
+
+export function letterActivity(input: {
+  phase: Exclude<LetterPhase, "unsigned">;
+  sentAt: string | null;
+  openedAt: string | null;
+  signedAt: string | null;
+}): { label: string; tone: "progress" | "success" | "destructive"; at: string | null; lines: LetterLogLine[] } {
+  const lines: LetterLogLine[] = [];
+  if (input.phase !== "sent" && input.sentAt) lines.push({ label: "Sent", at: input.sentAt });
+  if ((input.phase === "signed" || input.phase === "declined") && input.openedAt) lines.push({ label: "Opened", at: input.openedAt });
+  const at = input.phase === "signed" ? input.signedAt : input.phase === "opened" ? input.openedAt : input.phase === "sent" ? input.sentAt : null;
+  const tone = input.phase === "signed" ? "success" : input.phase === "declined" ? "destructive" : "progress";
+  return { label: phaseLabel(input.phase), tone, at, lines };
+}
+
 export function LetterTrail({
   phase,
   sentAt,
   openedAt,
   signedAt,
+  detail,
 }: {
   phase: Exclude<LetterPhase, "unsigned">;
   sentAt: string | null;
   openedAt: string | null;
   signedAt: string | null;
+  detail?: string | null;
 }) {
-  const opened = phase === "opened" || phase === "signed" || (phase === "declined" && Boolean(openedAt));
-  const steps = [
-    { label: "Sent", at: sentAt, done: true },
-    { label: "Opened", at: openedAt, done: opened },
-    { label: "Signed", at: signedAt, done: phase === "signed" },
-  ];
+  const activity = letterActivity({ phase, sentAt, openedAt, signedAt });
+  const when = activity.at ? shortDateTime(activity.at) : null;
+  const beside = [detail, when].filter(Boolean).join(" · ");
 
   return (
-    <ol className="grid gap-2 sm:grid-cols-3">
-      {steps.map((step) => (
-        <li key={step.label} className="grid gap-0.5">
-          <span className={cn("text-sm font-medium", step.done ? "text-foreground" : "text-muted-foreground")}>
-            {step.done ? "✓" : "·"} {step.label}
-          </span>
-          <span className="text-xs text-muted-foreground">{step.at ? shortDateTime(step.at) : "Not yet"}</span>
-        </li>
-      ))}
-      {phase === "declined" ? <li className="text-sm text-destructive sm:col-span-3">The client declined this copy.</li> : null}
-    </ol>
+    <div className="grid gap-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Badge variant={activity.tone}>{activity.label}</Badge>
+        {beside ? <span className="text-sm text-muted-foreground">{beside}</span> : null}
+      </div>
+      {activity.lines.length > 0 ? (
+        <ul className="grid gap-0.5 text-xs text-muted-foreground">
+          {activity.lines.map((line) => (
+            <li key={line.label}>{line.label} · {shortDateTime(line.at)}</li>
+          ))}
+        </ul>
+      ) : null}
+      {phase === "declined" ? <p className="text-xs text-destructive">The client declined this copy.</p> : null}
+    </div>
   );
 }

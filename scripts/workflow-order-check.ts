@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { emptyClientIntake } from "../lib/client-intake";
 import { advanceBlocker, organizerBody } from "../lib/engagement";
 import { emptyDesk } from "../lib/return-desk";
 import { initialWorkflow, type TeamReturn } from "../lib/return-workflow";
@@ -23,6 +24,7 @@ const profile: Profile = {
   taxIdLast4: "1234",
   spouseName: "",
   taxYears: "2025",
+  intake: { ...emptyClientIntake(), dob: "1980-01-02", filingStatus: "single" },
   createdAt: "2026-01-01T00:00:00.000Z",
   starred: false,
   snoozedUntil: null,
@@ -130,11 +132,15 @@ assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: [bank, poa], threads: clearThreads, authorizations: [], invoice: null, filings: [],
 }) ?? "", /engagement letter/);
 const sentInvoice: Invoice = { id: "inv", returnId: "return-1", amountCents: 35000, status: "sent", instructions: "Pay from the QuickBooks email.", updatedAt: "2026-02-02T00:00:00.000Z" };
+const paidInvoice: Invoice = { ...sentInvoice, status: "paid" };
 assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: intakeSigned, threads: clearThreads, authorizations: [], invoice: null, filings: [],
-}) ?? "", /invoice before preparation/);
-assert.equal(advanceBlocker({
+}) ?? "", /paid, or waived, before preparation/);
+assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: intakeSigned, threads: clearThreads, authorizations: [], invoice: sentInvoice, filings: [],
+}) ?? "", /paid, or waived, before preparation/);
+assert.equal(advanceBlocker({
+  workflow: workflow({ stage: "documents" }), profile, signatures: intakeSigned, threads: clearThreads, authorizations: [], invoice: paidInvoice, filings: [],
 }), null);
 
 console.log("workflow order ok");

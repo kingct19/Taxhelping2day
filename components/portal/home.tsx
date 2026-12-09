@@ -23,6 +23,7 @@ import {
   returnTypeName,
   type LetterSnapshot,
 } from "@/lib/client-home";
+import { returnDataFormReady } from "@/lib/data-wizard";
 import { emptyIntake } from "@/lib/filing-needs";
 import { seasonFor } from "@/lib/season";
 import { refreshProfileLetters } from "@/lib/docuseal";
@@ -75,6 +76,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
   const rows = open.map((item) => {
     const name = returnTypeName(item, catalog);
     const threads = requestThreads(messages.filter((message) => message.returnId === item.id));
+    const dataReady = returnDataFormReady(profile, item.desk, item.taxpayerType);
     const season = seasonFor(
       profile,
       signatures,
@@ -82,6 +84,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
       { answered: item.desk.intakeAnswered, needs: item.desk.filingNeeds },
       catalog,
       { threads, filingTypeId: item.filingTypeId || item.taxpayerType },
+      dataReady,
     );
     return {
       item,
@@ -149,11 +152,11 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
   const preparerName = owner?.name || firm.representative;
   const listedActions = actions.filter((action) => !action.id.startsWith("invoice-"));
   const documentCount = actions.filter((action) => action.href.startsWith("/portal/documents")).length;
-  const signatureCount = actions.filter((action) => action.href.startsWith("/portal/signatures")).length;
+  const signatureCount = actions.filter((action) => action.id === "engagement" || action.id === "bank" || action.id.startsWith("poa") || action.id.startsWith("efile-")).length;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <div className="flex flex-col gap-4 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-4">
+      <div className="flex flex-col gap-4 p-4">
         <Card className="shadow-none">
           <CardContent>
             <StageChecklist steps={progress.steps} focus={progress.focus} />
@@ -161,9 +164,9 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
               <ul className="mt-4 grid gap-2">
                 {rows.map((row) => (
                   <li key={row.item.id}>
-                    <Link href={`/portal/documents?return=${row.item.id}`} className="flex items-center justify-between gap-3 rounded-lg px-2 py-1 text-sm hover:bg-muted">
+                    <Link href={`/portal/documents?return=${row.item.id}`} className="flex min-h-11 flex-col items-start justify-center gap-1 rounded-lg px-2 py-2 text-sm hover:bg-muted sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                       <span>{row.item.taxYear} · {returnTypeName(row.item, catalog).label}</span>
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         {sentInvoices.some((invoice) => invoice.returnId === row.item.id) ? <span className="font-medium text-amber-800 dark:text-amber-300">Payment due</span> : null}
                         <span className="text-muted-foreground">{row.status}</span>
                       </span>

@@ -9,6 +9,7 @@ import { recordIntakeReview, saveReturnDesk, saveReturnFigures } from "@/lib/act
 import type { GateInput } from "@/lib/engagement";
 import type { DocumentEntry } from "@/lib/return-documents";
 import { advanceOffer, blockerLines, formatDollars, returnFieldClass, returnTabHref } from "@/lib/return-progress";
+import { preparerIdentity, taxSlayerSteps } from "@/lib/preparer-guide";
 import { preparationChecklist } from "@/lib/return-desk";
 import { getPreparationReadiness, preparationBlockers } from "@/lib/return-readiness";
 import { stages } from "@/lib/return-workflow";
@@ -105,6 +106,20 @@ export function PreparationTab({
       <div className="grid content-start gap-3">
       <section className="grid gap-4 rounded-lg border p-3">
         <h2 className="text-sm font-medium">In the tax software</h2>
+        <div className="grid gap-2 text-sm text-muted-foreground">
+          <p>Do not transmit a return to the IRS. A passed review goes to the client for signature. The firm e-files only after that signature and a paid invoice.</p>
+          {gate.workflow.taxpayerType === "individual" ? (
+            <>
+              <p>Individual returns are prepared in TaxSlayer. {preparerIdentity.ero}, EFIN {preparerIdentity.efin}. ERO PIN {preparerIdentity.eroPin}. {preparerIdentity.representative}, {preparerIdentity.phone}.</p>
+              <ol className="grid list-decimal gap-1 pl-4">
+                {taxSlayerSteps.map((step) => <li key={step}>{step}</li>)}
+              </ol>
+            </>
+          ) : (
+            <p>Business returns are prepared in Drake Online. The same rule applies: mark the file ready for review and do not transmit it.</p>
+          )}
+          <p>This return is on review pass {workflow.desk.reviewPass} of 5. A failed review comes back here with notes.</p>
+        </div>
         <form action={software} className="grid gap-3">
           <input type="hidden" name="intent" value="software" />
           <div className="grid gap-3">

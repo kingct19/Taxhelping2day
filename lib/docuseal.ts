@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { runDocumentsReady } from "@/lib/automation-run";
 import { draftEngagementInvoice, syncSignature } from "@/lib/integrations/sync";
+import { bothPartyDocuments } from "@/lib/practice-smartdocs";
 import { localPacketDb } from "@/lib/signing-local";
 import { getStore } from "@/lib/store";
 
@@ -112,9 +113,11 @@ export async function syncSubmission(submissionId: number) {
     ? await db.from("signing_templates").select("kind").eq("id", packet.template_ref).maybeSingle()
     : null;
   if (marked?.error) throw marked.error;
-  const engagementLetter = marked?.data?.kind === "engagement" || (templateId > 0 && Number(packet.template_id) === templateId);
+  const kind = marked?.data?.kind;
+  const engagementLetter = kind === "engagement" || (templateId > 0 && Number(packet.template_id) === templateId);
+  const paymentAuthorization = kind === "payment";
   const store = getStore();
-  const taxReturn = engagementLetter ? (await store.listTeamReturns()).find((item) => item.id === packet.return_id) : undefined;
+  const taxReturn = engagementLetter || paymentAuthorization ? (await store.listTeamReturns()).find((item) => item.id === packet.return_id) : undefined;
   if (taxReturn && submission.submitters.some((person) => person.opened_at)) {
     const noted = (await store.listMessages(taxReturn.profileId)).some((message) => message.returnId === taxReturn.id && message.body === "Opened the engagement letter.");
     if (!noted) {
@@ -147,28 +150,29 @@ export async function syncSubmission(submissionId: number) {
       if (result.error) throw result.error;
       files.push({path,name:source.name});
     }
-    if (engagementPdf && engagementLetter && taxReturn) {
+    if (engagementPdf && taxReturn && (engagementLetter || paymentAuthorization)) {
+      const signatureKind = engagementLetter ? "engagement" : "bank";
       const signed = await store.listSignatures(taxReturn.profileId);
-      if (!signed.some((item) => item.kind === "engagement")) {
-        const signed = await store.addSignature({
+      if (!signed.some((item) => item.kind === signatureKind)) {
+        const saved = await store.addSignature({
           profileId: taxReturn.profileId,
-          kind: "engagement",
+          kind: signatureKind,
           ip: "docuseal",
           userAgent: "docuseal",
           bytes: engagementPdf,
         });
-        await syncSignature(signed.id);
-        await draftEngagementInvoice(taxReturn.id);
+        await syncSignature(saved.id);
+        if (engagementLetter) await draftEngagementInvoice(taxReturn.id);
         await store.addMessage({
           profileId: taxReturn.profileId,
           returnId: taxReturn.id,
           authorId: taxReturn.profileId,
           authorRole: "client",
           kind: "event",
-          body: "Signed the engagement letter.",
+          body: engagementLetter ? "Signed the engagement letter." : "Signed the payment authorization.",
         });
       }
-      await runDocumentsReady(taxReturn.profileId, taxReturn.id);
+      if (engagementLetter) await runDocumentsReady(taxReturn.profileId, taxReturn.id);
     }
   }
   const updated = await db.from("signing_packets").update({
@@ -197,6 +201,26 @@ export async function refreshOpenPackets(returnIds: string[]) {
     } catch {
       // Keep the last status stored for this packet.
     }
+  }
+}
+
+export async function ensurePracticeSmartdocs() {
+  const db = packetDb();
+  if (!db) return;
+  const existing = await db.from("signing_templates").select("kind");
+  if (existing.error) return;
+  const kinds = new Set((existing.data ?? []).flatMap((row) => {
+    const kind = (row as { kind?: string | null }).kind;
+    return kind ? [kind] : [];
+  }));
+  for (const document of bothPartyDocuments) {
+    if (kinds.has(document.kind)) continue;
+    const inserted = await db.from("signing_templates").insert({
+      name: document.name,
+      kind: document.kind,
+      signer_role: document.clientRole,
+    }).select("id");
+    if (!inserted.error) kinds.add(document.kind);
   }
 }
 

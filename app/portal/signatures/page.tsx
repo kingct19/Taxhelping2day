@@ -1,126 +1,92 @@
 import { SignaturesBoard } from "@/components/portal/signatures-board";
 import { requireProfile } from "@/lib/auth";
-import { pickReturn } from "@/lib/client-home";
-import { poaKind, requiredPoaParties, signedKind } from "@/lib/intake-forms";
-import { packetDb, refreshProfileLetters } from "@/lib/docuseal";
-import { engagementLetter, engagementLetterTitle } from "@/lib/engagement-letter";
-import { signatureSections } from "@/lib/portal-signatures";
-import { taxpayerTypeLabel } from "@/lib/types";
-import { packetFiles } from "@/lib/smartdoc-prefill";
+import { packetDb, templatePreviewUrls } from "@/lib/docuseal";
+import { signerLabel } from "@/lib/next-action";
+import { packetFiles, packetSigners } from "@/lib/smartdoc-prefill";
+import { signedCopies, type SignedPacket } from "@/lib/signed-copies";
+import type { SignatureKind } from "@/lib/types";
 import { getStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
-type ClientPacket = {
+type PacketRow = {
   id: string;
   return_id: string;
   status: string;
   files: unknown;
+  template_id: number | null;
   template_ref: string | null;
+  sign_url: string | null;
+  signer_states: unknown;
+};
+
+type TemplateRow = {
+  id: string;
+  name: string;
+  kind: string | null;
+  docuseal_template_id: number | null;
 };
 
 export default async function SignaturesPage() {
   const profile = await requireProfile("client");
-  await refreshProfileLetters(profile.id);
   const store = getStore();
-  const [signatures, returns, authorizations] = await Promise.all([
+  const [signatures, teamReturns, authorizations] = await Promise.all([
     store.listSignatures(profile.id),
     store.listTeamReturns(),
     store.listAuthorizations(),
   ]);
-  const mine = returns.filter((item) => item.profileId === profile.id);
-  const current = pickReturn(mine);
-  const letter = await engagementLetter(mine.map((item) => item.id));
-  const engagement = signatures.find((item) => item.kind === "engagement") ?? null;
-  const poa = signatures.find((item) => item.kind === "poa") ?? null;
-  const bank = signedKind(signatures, "bank");
-  const rows = current ? authorizations.filter((item) => item.returnId === current.id && item.returnVersion === current.returnVersion) : [];
-  const needed = rows.filter((item) => item.status === "needed");
-  const signedAuth = rows.filter((item) => item.status === "signed");
-  const poaParties = requiredPoaParties(profile).map((party) => ({
-    party,
-    signed: signedKind(signatures, poaKind(party)),
-    ready: Boolean(profile.name && profile.address && profile.taxIdLast4 && profile.taxYears?.trim() && (party !== "spouse" || profile.spouseName.trim())),
-  }));
-  const poaVisible = poaParties.some((item) => !item.signed);
-  const poaReady = poaParties.some((item) => !item.signed && item.ready);
+  const mine = teamReturns.filter((item) => item.profileId === profile.id);
   const db = packetDb();
-  const packets = db && mine.length
-    ? await db.from("signing_packets").select("id,return_id,status,files,template_ref").in("return_id", mine.map((item) => item.id))
-    : null;
-  if (packets?.error) throw packets.error;
-  const packetRows = (packets?.data ?? []) as ClientPacket[];
-  const names = new Map<string, { name: string; kind: string | null }>();
-  if (db) {
-    const templates = await db.from("signing_templates").select("id,name,kind");
-    if (templates.error) throw templates.error;
-    for (const template of templates.data ?? []) names.set(template.id, { name: template.name, kind: template.kind });
-  }
-
-  const letterPacket = letter.status === "unsigned" ? null : letter.packetId;
-  const openLetter = letter.status === "sent" || letter.status === "opened" ? letter : null;
-  const finishedLetter = letter.status === "signed" || letter.status === "declined" ? letter : null;
-  const readyPoa = poaVisible && !poa && poaReady;
-  const openPackets = packetRows.filter((packet) => packet.status !== "completed" && packet.id !== letterPacket);
-  const donePackets = packetRows.filter((packet) => packet.status === "completed" && (packet.id !== letterPacket || !engagement));
-  const sections = signatureSections({
-    letterStatus: letter.status,
-    hasEngagement: Boolean(engagement),
-    hasCurrentReturn: Boolean(current),
-    authorizationCount: rows.length,
-    neededAuthorizationCount: needed.length,
-    signedAuthorizationCount: signedAuth.length,
-    poaVisible,
-    hasPoa: poaParties.every((item) => item.signed),
-    poaReady,
-    openPacketCount: openPackets.length,
-    donePacketCount: donePackets.length,
+  const [packetResult, templateResult, previews] = await Promise.all([
+    db && mine.length ? db.from("signing_packets").select("id,return_id,status,files,template_id,template_ref,sign_url,signer_states").in("return_id", mine.map((item) => item.id)) : Promise.resolve(null),
+    db ? db.from("signing_templates").select("id,name,kind,docuseal_template_id") : Promise.resolve(null),
+    templatePreviewUrls(),
+  ]);
+  if (packetResult?.error) throw packetResult.error;
+  if (templateResult?.error) throw templateResult.error;
+  const templates = (templateResult?.data ?? []) as TemplateRow[];
+  const envTemplate = Number(process.env.DOCUSEAL_ENGAGEMENT_TEMPLATE_ID);
+  const packets = ((packetResult?.data ?? []) as PacketRow[]).map((packet): SignedPacket => {
+    const listed = packet.template_ref ? templates.find((template) => template.id === packet.template_ref) : undefined;
+    const byDocuseal = templates.find((template) => template.docuseal_template_id != null && template.docuseal_template_id === packet.template_id);
+    const template = listed ?? byDocuseal;
+    const templateKind = template?.kind || (envTemplate > 0 && packet.template_id === envTemplate ? "engagement" : null);
+    const signer = packetSigners(packet.signer_states)[0];
+    return {
+      id: packet.id,
+      returnId: packet.return_id,
+      templateKind,
+      templateName: template?.name ?? null,
+      preview: template?.docuseal_template_id ? previews.get(template.docuseal_template_id) ?? null : null,
+      status: packet.status,
+      files: packetFiles(packet.files),
+      signUrl: packet.sign_url,
+      signer,
+      signedAt: signer?.completedAt ?? null,
+    };
   });
+  const previewForKind = (kind: SignatureKind) => {
+    const match = kind === "bank" ? "payment" : kind;
+    const template = templates.find((item) => item.kind === match && item.docuseal_template_id);
+    return template?.docuseal_template_id ? previews.get(template.docuseal_template_id) ?? null : null;
+  };
+  const mineIds = new Set(mine.map((item) => item.id));
+  const efilePreview = templates.find((template) => template.docuseal_template_id && /8879|e-file|efile/i.test(template.name));
+  const efileSrc = efilePreview?.docuseal_template_id ? previews.get(efilePreview.docuseal_template_id) ?? null : null;
+  const labels = mine.map((item) => ({ id: item.id, label: `${item.taxYear} ${item.entity}`, year: item.taxYear, archived: Boolean(item.archivedAt) }));
+  const documents = signedCopies({
+    packets,
+    signatures,
+    returns: labels,
+    previewForKind,
+    authorizations: authorizations
+      .filter((item) => (item.status === "signed" || item.status === "needed") && mineIds.has(item.returnId))
+      .map((item) => ({ id: item.id, returnId: item.returnId, signer: signerLabel(item.signer), status: item.status, signedAt: item.signedAt, preview: efileSrc })),
+  });
+  const returns = labels
+    .filter((item) => !item.archived || documents.some((document) => document.returnId === item.id))
+    .sort((left, right) => right.year - left.year || left.label.localeCompare(right.label))
+    .map((item) => ({ id: item.id, label: item.label }));
 
-  function packetTitle(packet: ClientPacket, fallback: string) {
-    const item = mine.find((row) => row.id === packet.return_id);
-    const template = packet.template_ref ? names.get(packet.template_ref) : undefined;
-    if (item && template?.kind === "engagement") {
-      return engagementLetterTitle({ name: profile.name, year: item.taxYear, type: taxpayerTypeLabel(item.taxpayerType).toLowerCase(), entity: item.entity });
-    }
-    return template?.name || fallback;
-  }
-
-  return (
-    <SignaturesBoard
-      openLetter={openLetter}
-      finishedLetter={finishedLetter}
-      engagement={engagement}
-      efile={current && needed.length > 0 ? { profileId: profile.id, returnId: current.id, returnVersion: current.returnVersion, authorizations } : null}
-      readyPoa={readyPoa}
-      profile={profile}
-      openPackets={openPackets.map((packet) => {
-        const item = mine.find((row) => row.id === packet.return_id);
-        return {
-          id: packet.id,
-          title: packetTitle(packet, "Document"),
-          detail: `${item ? `${item.entity} · ${item.taxYear} · ` : ""}${packet.status}`,
-        };
-      })}
-      signedAuthorizations={signedAuth}
-      doneFiles={donePackets.flatMap((packet) =>
-        packetFiles(packet.files).map((file, index) => ({
-          id: packet.id,
-          index,
-          title: packetTitle(packet, "Signed document"),
-          name: file.name,
-        })),
-      )}
-      poa={poa}
-      bank={bank}
-      poaParties={poaParties}
-      showIntake
-      sections={{
-        ...sections,
-        ready: sections.ready || !bank || poaParties.some((item) => !item.signed),
-        completed: sections.completed || Boolean(bank) || poaParties.some((item) => item.signed),
-        empty: false,
-      }}
-    />
-  );
+  return <SignaturesBoard documents={documents} returns={returns} />;
 }

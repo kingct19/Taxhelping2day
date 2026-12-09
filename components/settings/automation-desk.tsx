@@ -23,8 +23,16 @@ const filters = [
   { id: "all", label: "All" },
   { id: "move", label: "Move stage" },
   { id: "email", label: "Send email" },
+  { id: "document", label: "Send document" },
   { id: "tag", label: "Tag" },
 ] as const;
+
+type SmartdocOption = { id: string; name: string; autoSign: boolean };
+
+function documentRecipient(document: SmartdocOption | undefined, signer: { name: string; email: string }) {
+  if (document?.autoSign) return `The client signs. ${signer.name}'s saved signature is applied and time-stamped.`;
+  return `to the client and ${signer.name} at ${signer.email}`;
+}
 
 type FilterId = (typeof filters)[number]["id"];
 
@@ -44,6 +52,8 @@ function shown(rule: Automation, filter: FilterId) {
       return Boolean(rule.moveToStage);
     case "email":
       return Boolean(rule.emailSubject);
+    case "document":
+      return Boolean(rule.smartdocTemplateId);
     case "tag":
       return Boolean(rule.addTagId || rule.removeTagId || rule.triggerKind === "tag_added" || rule.triggerKind === "tag_removed");
     default: {
@@ -69,6 +79,7 @@ function blankDraft(tags: FirmTag[]): AutomationDraft {
     emailBody: "",
     addTagId: null,
     removeTagId: null,
+    smartdocTemplateId: null,
   };
 }
 
@@ -76,7 +87,21 @@ function fromRule(rule: Automation): AutomationDraft {
   return { ...rule, emailSubject: rule.emailSubject ?? "", emailBody: rule.emailBody ?? "" };
 }
 
-export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: FirmTag[] }) {
+function documentName(documents: SmartdocOption[], id: string) {
+  return documents.find((document) => document.id === id)?.name ?? "a document that is no longer available";
+}
+
+export function AutomationDesk({
+  rules,
+  tags,
+  documents,
+  signer,
+}: {
+  rules: Automation[];
+  tags: FirmTag[];
+  documents: SmartdocOption[];
+  signer: { name: string; email: string };
+}) {
   const router = useRouter();
   const [filter, setFilter] = useSavedState<FilterId>("view:automations", "all", isFilterId);
   const [draft, setDraft] = useState<AutomationDraft | null>(null);
@@ -85,6 +110,7 @@ export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: Fir
   const [emailOpen, setEmailOpen] = useState(true);
   const [addOn, setAddOn] = useState(false);
   const [removeOn, setRemoveOn] = useState(false);
+  const [docOn, setDocOn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const bodyRef = useRef<HTMLTextAreaElement>(null);
@@ -98,6 +124,7 @@ export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: Fir
     setEmailOpen(!next.emailSubject);
     setAddOn(Boolean(next.addTagId));
     setRemoveOn(Boolean(next.removeTagId));
+    setDocOn(Boolean(next.smartdocTemplateId));
     setError(null);
   }
 
@@ -114,6 +141,7 @@ export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: Fir
       emailBody: emailOn ? draft.emailBody : null,
       addTagId: addOn ? draft.addTagId ?? tagFallback : null,
       removeTagId: removeOn ? draft.removeTagId ?? tagFallback : null,
+      smartdocTemplateId: docOn ? draft.smartdocTemplateId ?? documents[0]?.id ?? null : null,
     };
     startTransition(async () => {
       const result = await saveAutomationAction(payload);
@@ -138,8 +166,11 @@ export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: Fir
         moveOn={moveOn}
         emailOn={emailOn}
         emailOpen={emailOpen}
+        documents={documents}
+        signer={signer}
         addOn={addOn}
         removeOn={removeOn}
+        docOn={docOn}
         bodyRef={bodyRef}
         onDraft={setDraft}
         onCancel={() => setDraft(null)}
@@ -149,6 +180,7 @@ export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: Fir
         onEmailOpen={setEmailOpen}
         onAdd={setAddOn}
         onRemove={setRemoveOn}
+        onDocument={setDocOn}
       />
     );
   }
@@ -174,7 +206,8 @@ export function AutomationDesk({ rules, tags }: { rules: Automation[]; tags: Fir
               <p className="truncate text-sm text-muted-foreground">
                 {triggerSummary(rule, nameOf)}
                 <span className="px-1.5 text-[#2563eb]">→</span>
-                {actionSummary(rule, nameOf)}
+                {actionSummary(rule, nameOf, (id) => documentName(documents, id))}
+                {rule.smartdocTemplateId ? <span> · {documents.find((document) => document.id === rule.smartdocTemplateId)?.autoSign ? `${signer.name} signs automatically` : `client and ${signer.name}`}</span> : null}
               </p>
             </div>
             <button
@@ -267,6 +300,8 @@ function applyWhen(draft: AutomationDraft, choice: WhenChoice): AutomationDraft 
 function AutomationFlow({
   draft,
   tags,
+  documents,
+  signer,
   choice,
   pending,
   error,
@@ -275,6 +310,7 @@ function AutomationFlow({
   emailOpen,
   addOn,
   removeOn,
+  docOn,
   bodyRef,
   onDraft,
   onCancel,
@@ -284,9 +320,12 @@ function AutomationFlow({
   onEmailOpen,
   onAdd,
   onRemove,
+  onDocument,
 }: {
   draft: AutomationDraft;
   tags: FirmTag[];
+  documents: SmartdocOption[];
+  signer: { name: string; email: string };
   choice: WhenChoice;
   pending: boolean;
   error: string | null;
@@ -295,6 +334,7 @@ function AutomationFlow({
   emailOpen: boolean;
   addOn: boolean;
   removeOn: boolean;
+  docOn: boolean;
   bodyRef: RefObject<HTMLTextAreaElement | null>;
   onDraft: (next: AutomationDraft) => void;
   onCancel: () => void;
@@ -304,6 +344,7 @@ function AutomationFlow({
   onEmailOpen: (next: boolean) => void;
   onAdd: (next: boolean) => void;
   onRemove: (next: boolean) => void;
+  onDocument: (next: boolean) => void;
 }) {
   const steps: ReactNode[] = [];
   let actions = 0;
@@ -334,6 +375,34 @@ function AutomationFlow({
             onSubject={(emailSubject) => onDraft({ ...draft, emailSubject })}
             onBody={(emailBody) => onDraft({ ...draft, emailBody })}
           />
+        </div>
+      </FlowItem>,
+    );
+  }
+  if (docOn) {
+    const lead = leadWord();
+    const selected = documents.some((document) => document.id === draft.smartdocTemplateId);
+    steps.push(
+      <FlowItem key="document" marker="branch">
+        <div className="flex min-h-9 flex-wrap items-center gap-2">
+          <span>{lead} send</span>
+          {documents.length > 0 ? (
+            <PillSelect
+              value={selected ? draft.smartdocTemplateId ?? documents[0].id : draft.smartdocTemplateId ?? ""}
+              onChange={(smartdocTemplateId) => onDraft({ ...draft, smartdocTemplateId })}
+              label="Document"
+            >
+              {selected ? null : <option value={draft.smartdocTemplateId ?? ""}>The document is no longer available</option>}
+              {documents.map((document) => (
+                <option key={document.id} value={document.id}>{document.name}</option>
+              ))}
+            </PillSelect>
+          ) : (
+            <span>a document</span>
+          )}
+          {selected ? null : <span className="text-sm text-muted-foreground">The document is no longer available.</span>}
+          <span className="text-sm text-muted-foreground">{documentRecipient(documents.find((document) => document.id === draft.smartdocTemplateId), signer)}</span>
+          <RemoveStep label="Remove document" onClick={() => onDocument(false)} />
         </div>
       </FlowItem>,
     );
@@ -390,6 +459,10 @@ function AutomationFlow({
     !moveOn ? { id: "move", label: "update the stage", onClick: () => {
       onMove(true);
       if (!draft.moveToStage) onDraft({ ...draft, moveToStage: "onboarding" });
+    } } : null,
+    !docOn && documents.length > 0 ? { id: "document", label: "send a document", onClick: () => {
+      onDocument(true);
+      if (!draft.smartdocTemplateId) onDraft({ ...draft, smartdocTemplateId: documents[0]?.id ?? null });
     } } : null,
     !addOn ? { id: "add", label: "add a tag", onClick: () => onAdd(true) } : null,
     !removeOn ? { id: "remove", label: "remove a tag", onClick: () => onRemove(true) } : null,

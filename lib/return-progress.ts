@@ -160,6 +160,54 @@ export function shortDateTime(value: string): string {
 
 export type ActivityToneName = "neutral" | "info" | "success" | "warning" | "danger";
 
+export type ActivityBadgeVariant = "info" | "progress" | "warning" | "attention" | "accent" | "success" | "neutral" | "destructive";
+
+export function activityBadgeVariant(icon: ActivityIconName): ActivityBadgeVariant {
+  switch (icon) {
+    case "client-request":
+    case "preparation-issue":
+      return "attention";
+    case "organizer":
+    case "review-checklist":
+      return "progress";
+    case "update":
+    case "message":
+    case "uploaded":
+    case "preparation-submitted":
+    case "authorization":
+      return "info";
+    case "accepted":
+    case "document-review":
+    case "delivery":
+    case "review-approval":
+      return "success";
+    case "filing":
+    case "stage":
+    case "review":
+    case "review-reopened":
+    case "replacement":
+      return "warning";
+    case "unavailable":
+      return "destructive";
+    case "preparation-checklist":
+    case "document":
+      return "accent";
+    case "note":
+    case "assigned":
+    case "cleared-preparer":
+    case "cleared-reviewer":
+    case "due-date":
+    case "due-date-cleared":
+    case "waived":
+    case "tax-software":
+      return "neutral";
+    default: {
+      const exhaustive: never = icon;
+      return exhaustive;
+    }
+  }
+}
+
 export const activityIconNames = [
   "authorization",
   "filing",

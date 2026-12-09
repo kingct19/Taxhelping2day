@@ -38,4 +38,10 @@ describe("ReturnList", () => {
     expect(selected).toHaveTextContent("2 need files · 1 under review · 3 complete");
     expect(screen.getByRole("link", { name: /2023 Individual/ })).toHaveTextContent("Canceled");
   });
+
+  it("says intake forms while that return still needs signatures", () => {
+    render(<ReturnList selectedId="return-1" items={[item({ intake: true, need: 6 })]} />);
+    expect(screen.getByRole("link", { name: /2024 Individual/ })).toHaveTextContent("Intake forms");
+    expect(screen.queryByText(/need files/)).not.toBeInTheDocument();
+  });
 });

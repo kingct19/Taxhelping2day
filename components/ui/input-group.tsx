@@ -24,7 +24,7 @@ export function InputGroupInput({ className, ...props }: ComponentProps<"input">
   return (
     <input
       data-slot="input-group-control"
-      className={cn("h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground", className)}
+      className={cn("h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground lg:text-sm", className)}
       {...props}
     />
   );

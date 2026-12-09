@@ -1,3 +1,4 @@
+import { publicIntake, type ClientIntake } from "@/lib/client-intake";
 import { isFilingNeed, type FilingNeed } from "@/lib/filing-needs";
 import type { TaxpayerType } from "@/lib/types";
 
@@ -31,6 +32,9 @@ export type ReturnDesk = {
   agiCents: number | null;
   federalDirection: FederalDirection | null;
   federalCents: number | null;
+  reviewPass: number;
+  dataForm: ClientIntake | null;
+  dataFormSavedAt: string | null;
 };
 
 export const federalDirections = ["refund", "due"] as const;
@@ -53,43 +57,50 @@ export function emptyDesk(): ReturnDesk {
     agiCents: null,
     federalDirection: null,
     federalCents: null,
+    reviewPass: 1,
+    dataForm: null,
+    dataFormSavedAt: null,
   };
 }
+
+const sharedPreparation: CheckItem[] = [
+  { key: "income", label: "Income reconciled with the documents", required: true },
+  { key: "software", label: "Tax software entry completed and left untransmitted", required: true },
+  { key: "done", label: "Preparation completed", required: true },
+];
 
 export function preparationChecklist(type: TaxpayerType): CheckItem[] {
   switch (type) {
     case "individual":
       return [
-        { key: "identity", label: "Taxpayer information verified", required: false },
-        { key: "status", label: "Filing status and dependents reviewed", required: false },
+        { key: "identity", label: "Personal information matches the data form", required: true },
+        { key: "status", label: "Filing status reviewed", required: true },
+        { key: "dependents", label: "Dependents and qualifying persons reviewed", required: false },
+        { key: "ippin", label: "IRS identity protection PIN checked", required: false },
         { key: "prior", label: "Prior-year return reviewed", required: false },
-        { key: "income", label: "Income documents reconciled", required: true },
-        { key: "deductions", label: "Deductions and credits reviewed", required: false },
-        { key: "estimates", label: "Estimated tax payments verified", required: false },
-        { key: "carryovers", label: "Carryovers reviewed", required: false },
-        { key: "states", label: "State filing obligations evaluated", required: false },
-        { key: "software", label: "Tax software entry completed", required: true },
-        { key: "workpapers", label: "Supporting workpapers attached", required: false },
-        { key: "done", label: "Preparation completed", required: true },
+        { key: "deductions", label: "Deductions reviewed", required: false },
+        { key: "eic", label: "Earned income credit due diligence finished", required: false },
+        { key: "othertax", label: "Other taxes reviewed", required: false },
+        { key: "health", label: "Health insurance and Form 1095-A answered", required: false },
+        { key: "payments", label: "Payments and estimates reviewed", required: false },
+        { key: "states", label: "State section reviewed", required: false },
+        { key: "bank", label: "Bank routing and account numbers checked", required: false },
+        ...sharedPreparation,
       ];
     case "business":
       return [
-        { key: "entity", label: "Entity information verified", required: false },
+        { key: "entity", label: "Entity information matches the business data form", required: true },
         { key: "books", label: "Books and statements reconciled", required: true },
-        { key: "income", label: "Income and deductions reviewed", required: false },
         { key: "states", label: "State filing obligations evaluated", required: false },
-        { key: "software", label: "Tax software entry completed", required: true },
-        { key: "workpapers", label: "Supporting workpapers attached", required: false },
-        { key: "done", label: "Preparation completed", required: true },
+        { key: "bank", label: "Bank routing and account numbers checked", required: false },
+        ...sharedPreparation,
       ];
     case "nonprofit":
       return [
-        { key: "org", label: "Organization information verified", required: false },
+        { key: "org", label: "Organization information verified", required: true },
         { key: "books", label: "Books and contributions reviewed", required: true },
         { key: "states", label: "State filing obligations evaluated", required: false },
-        { key: "software", label: "Tax software entry completed", required: true },
-        { key: "workpapers", label: "Supporting workpapers attached", required: false },
-        { key: "done", label: "Preparation completed", required: true },
+        ...sharedPreparation,
       ];
     default: {
       const exhaustive: never = type;
@@ -98,34 +109,51 @@ export function preparationChecklist(type: TaxpayerType): CheckItem[] {
   }
 }
 
+const intakeGates: CheckItem[] = [
+  { key: "data", label: "Data form is done", required: true },
+  { key: "letter", label: "Engagement letter is signed", required: true },
+  { key: "payment", label: "Payment authorization is signed", required: true },
+  { key: "poa", label: "Taxpayer Form 2848 is signed", required: true },
+  { key: "poa_spouse", label: "Spouse Form 2848 is signed, or not applicable", required: false },
+  { key: "poa_business", label: "Business Form 2848 is signed, or not applicable", required: false },
+];
+
 export function reviewChecklist(type: TaxpayerType): CheckItem[] {
   switch (type) {
     case "individual":
       return [
-        { key: "identity", label: "Taxpayer information reviewed", required: false },
+        ...intakeGates,
+        { key: "status", label: "Filing status reviewed", required: false },
+        { key: "identity", label: "Personal information matches the data form", required: false },
+        { key: "dependents", label: "Dependents reviewed", required: false },
+        { key: "ippin", label: "Identity protection PIN checked", required: false },
+        { key: "prior", label: "Prior-year return reviewed", required: false },
         { key: "income", label: "Income reconciled with supporting documents", required: true },
-        { key: "deductions", label: "Material deductions and credits reviewed", required: false },
-        { key: "carryovers", label: "Prior-year carryovers checked", required: false },
-        { key: "unusual", label: "Calculations and unusual items reviewed", required: false },
-        { key: "states", label: "State return requirements reviewed", required: false },
-        { key: "documents", label: "Supporting documentation reviewed", required: false },
-        { key: "approved", label: "Final return version approved", required: true },
+        { key: "deductions", label: "Deductions reviewed", required: false },
+        { key: "eic", label: "Earned income credit due diligence reviewed", required: false },
+        { key: "othertax", label: "Other taxes reviewed", required: false },
+        { key: "payments", label: "Payments and estimates reviewed", required: false },
+        { key: "health", label: "Health insurance and Form 1095-A answered", required: false },
+        { key: "states", label: "State section reviewed", required: false },
+        { key: "bank", label: "Bank numbers and fee checked", required: false },
+        { key: "approved", label: "Signatures and the final return version approved", required: true },
       ];
     case "business":
       return [
+        ...intakeGates,
         { key: "entity", label: "Entity information reviewed", required: false },
         { key: "books", label: "Books reconciled with supporting documents", required: true },
+        { key: "income", label: "Income reconciled with supporting documents", required: true },
         { key: "states", label: "State return requirements reviewed", required: false },
-        { key: "unusual", label: "Calculations and unusual items reviewed", required: false },
-        { key: "documents", label: "Supporting documentation reviewed", required: false },
+        { key: "bank", label: "Bank numbers and fee checked", required: false },
         { key: "approved", label: "Final return version approved", required: true },
       ];
     case "nonprofit":
       return [
+        ...intakeGates,
         { key: "org", label: "Organization information reviewed", required: false },
         { key: "books", label: "Books and contributions reconciled", required: true },
-        { key: "states", label: "State return requirements reviewed", required: false },
-        { key: "documents", label: "Supporting documentation reviewed", required: false },
+        { key: "income", label: "Income reconciled with supporting documents", required: true },
         { key: "approved", label: "Final return version approved", required: true },
       ];
     default: {
@@ -184,7 +212,15 @@ export function parseDesk(value: unknown): ReturnDesk {
     agiCents: cents(row.agiCents),
     federalDirection: direction(row.federalDirection),
     federalCents: cents(row.federalCents),
+    reviewPass: reviewPass(row.reviewPass),
+    dataForm: row.dataForm && typeof row.dataForm === "object" ? publicIntake(row.dataForm) : null,
+    dataFormSavedAt: typeof row.dataFormSavedAt === "string" ? row.dataFormSavedAt.slice(0, 40) : null,
   };
+}
+
+function reviewPass(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) return 1;
+  return Math.min(value, 5);
 }
 
 function cents(value: unknown): number | null {

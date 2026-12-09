@@ -63,4 +63,25 @@ describe("ReturnDocuments", () => {
     expect(screen.getByText(/You cancelled this return/)).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Need files/ })).not.toBeInTheDocument();
   });
+
+  it("shows the intake forms instead of the file list while intake is open", () => {
+    render(
+      <ReturnDocuments
+        returnId="return-1"
+        defaultTab="need"
+        heading="2026 · Individual · Form 1040"
+        stage="sign_agreement"
+        progress={clientProgress({ returnStage: "documents", filings: [], season: "letter", invoiceStatus: null })}
+        summary="6 files still need to be sent."
+        worker={worker}
+        cancel={null}
+        counts={{ need: 6, review: 0, complete: 0 }}
+        panels={panels}
+        intake={<p>Sign the engagement letter</p>}
+      />,
+    );
+    expect(screen.getByText("Sign the engagement letter")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Need files/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("6 files still need to be sent.")).not.toBeInTheDocument();
+  });
 });

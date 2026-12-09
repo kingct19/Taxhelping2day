@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { LetterTrail, letterPhaseLabel, signingPhase } from "@/components/letter-trail";
+import { LetterTrail, signingPhase } from "@/components/letter-trail";
 import { packetDb, signingConfigured } from "@/lib/docuseal";
 import { engagementLetterTitle } from "@/lib/engagement-letter";
 import { packetFiles, packetSigners } from "@/lib/smartdoc-prefill";
 import { shortDateTime } from "@/lib/return-progress";
 import { getStore } from "@/lib/store";
 import { taxpayerTypeLabel } from "@/lib/types";
-import { Badge } from "@/components/ui/badge";
 import { sendEngagement } from "@/lib/signing-actions";
 import { SendDocumentForm } from "@/components/smartdocs/send-document-form";
 import { Button } from "@/components/ui/button";
@@ -67,14 +66,8 @@ export async function EngagementPacket({ profileId, returnId, email, embedded = 
     <>
       {sent.map((packet) => (
         <div key={packet.id} className="grid gap-2 text-sm">
-          {embedded ? null : (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium">{packet.title}</p>
-              <Badge variant={packet.phase === "signed" ? "success" : packet.phase === "declined" ? "destructive" : "progress"}>{letterPhaseLabel(packet.phase)}</Badge>
-            </div>
-          )}
-          <p className="text-muted-foreground">{packet.recipient}</p>
-          <LetterTrail phase={packet.phase} sentAt={packet.sentAt} openedAt={packet.openedAt} signedAt={packet.signedAt} />
+          {embedded ? null : <p className="font-medium">{packet.title}</p>}
+          <LetterTrail phase={packet.phase} sentAt={packet.sentAt} openedAt={packet.openedAt} signedAt={packet.signedAt} detail={packet.recipient} />
           {packet.files.map((file, index) => (
             <a className="underline" key={`${packet.id}-${index}`} href={`/files/packets/${packet.id}/${index}`}>{file.name}</a>
           ))}

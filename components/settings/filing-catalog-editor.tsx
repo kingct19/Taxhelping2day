@@ -111,7 +111,7 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
       return;
     }
     const data = new FormData();
-    data.set("catalog", JSON.stringify({ types }));
+    data.set("catalog", JSON.stringify({ types, rates: catalog.rates }));
     startTransition(async () => {
       const result = await saveFilingCatalog({ error: null }, data);
       setError(result.error);

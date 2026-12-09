@@ -6,6 +6,7 @@ import {
   ContactRoundIcon,
   FileSignatureIcon,
   FileTextIcon,
+  FolderIcon,
   HouseIcon,
   InboxIcon,
   LayoutDashboardIcon,
@@ -41,6 +42,7 @@ const staffSearch: DeskSearchItem[] = [
   { href: "/smartdocs", label: "Smartdocs", group: "Desk" },
   { href: "/library", label: "Library", group: "Desk" },
   { href: "/assistant", label: "Assistant", group: "Desk" },
+  { href: "/settings/pricing", label: "Pricing", group: "Settings" },
   { href: "/settings/general", label: "General", group: "Settings" },
   { href: "/settings/teammates", label: "Teammates", group: "Settings" },
   { href: "/settings/security", label: "Security", group: "Settings" },
@@ -49,7 +51,7 @@ const staffSearch: DeskSearchItem[] = [
 const clientItems: DeskItem[] = [
   { href: "/portal", label: "Home", icon: HouseIcon },
   { href: "/portal/documents", label: "Returns", icon: FileTextIcon },
-  { href: "/portal/signatures", label: "Signatures", icon: FileSignatureIcon },
+  { href: "/portal/signatures", label: "Documents", icon: FolderIcon },
   { href: "/portal/messages", label: "Messages", icon: MessageSquareIcon },
   { href: "/portal/profile", label: "Profile", icon: UserRoundIcon },
 ];
@@ -83,8 +85,8 @@ export function DeskShell({ side, unread = 0, account, children }: { side: "staf
   return (
     <div className="desk flex h-dvh overflow-hidden bg-background">
       <DeskRail items={items} homeHref={homeHref} search={search} account={account} className="max-md:hidden" />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div key={pathname} className="page-fade-in flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden max-md:pb-[calc(5rem+env(safe-area-inset-bottom))]">
+        <div key={pathname} className="page-fade-in flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {children}
         </div>
       </div>

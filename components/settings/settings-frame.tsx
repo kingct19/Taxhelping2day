@@ -15,7 +15,7 @@ export function SettingsFrame({
 }) {
   if (layout === "page") {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-[#f7f6f3] dark:bg-background">
+      <div className="flex h-full min-h-0 flex-col bg-white dark:bg-background">
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-8 sm:px-6">
             <div>

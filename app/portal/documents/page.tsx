@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { CancelReturnButton } from "@/components/portal/cancel-return-button";
 import { IncomeScopeForm } from "@/components/portal/income-scope-form";
+import { IntakeForms } from "@/components/portal/intake-forms";
 import { FinishedReturn } from "@/components/portal/finished-return";
 import { PaymentDue } from "@/components/portal/payment-due";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
@@ -9,7 +10,10 @@ import { RequirementCards } from "@/components/portal/requirement-cards";
 import { ReturnDocuments } from "@/components/portal/return-documents";
 import { ReturnList } from "@/components/portal/return-list";
 import { requireProfile } from "@/lib/auth";
-import { refreshProfileLetters } from "@/lib/docuseal";
+import { packetDb, refreshProfileLetters, templatePreviewUrls } from "@/lib/docuseal";
+import { returnDataFormReady } from "@/lib/data-wizard";
+import { intakeFormRows, type IntakePacket } from "@/lib/intake-portal";
+import { packetSigners } from "@/lib/smartdoc-prefill";
 import { currentFilingYear } from "@/lib/automations";
 import { clientProgress, deriveClientStage, documentsForReturn, requirementCards, returnTypeName, returnVersionSigned } from "@/lib/client-home";
 import { clerkPhotosByEmail } from "@/lib/clerk-photos";
@@ -77,6 +81,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         ...requirementCards({ ...shared, types: [typeId], scope: "extras" }),
       ];
       const bucket = returnBucket(cards);
+      const dataReady = returnDataFormReady(profile, item.desk, item.taxpayerType);
       const season = seasonFor(
         profile,
         signatures,
@@ -84,6 +89,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         { answered: item.desk.intakeAnswered, needs: item.desk.filingNeeds },
         catalog,
         { threads, filingTypeId: typeId },
+        dataReady,
       );
       const stage = deriveClientStage({
         returnStage: item.stage,
@@ -116,6 +122,9 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         review: cards.filter((card) => documentBucket(card.status) === "review"),
         complete: cards.filter((card) => documentBucket(card.status) === "complete"),
         individual: item.taxpayerType === "individual",
+        taxpayerType: item.taxpayerType,
+        dataReady,
+        intakeOpen: stage === "getting_started" || stage === "sign_agreement",
         needs: item.desk.filingNeeds,
       };
     });
@@ -150,6 +159,9 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const reviewCount = selected?.review.length ?? 0;
   const completeCount = selected?.complete.length ?? 0;
   const defaultTab = needCount > 0 ? "need" : reviewCount > 0 ? "review" : "complete";
+  const intake = selected && selected.intakeOpen ? (
+    <IntakeForms rows={await intakeRows(selected.id, selected.taxpayerType, profile.spouseName, selected.dataReady)} />
+  ) : null;
 
   return (
     <div className="grid gap-6">
@@ -157,7 +169,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         <div className="grid gap-1">
           <h1 className="font-serif text-3xl">Returns</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            Each tax year keeps its own records. A file you upload stays with that return. When the required records are in, that year is ready for the firm to review.
+            Each tax year is its own return. Sign the intake forms first. The records to upload follow the return you are filing.
           </p>
         </div>
         {choiceTypes.length > 0 ? (
@@ -177,6 +189,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
               review: item.review.length,
               complete: item.complete.length,
               paymentDue: invoices.some((invoice) => invoice.returnId === item.id && invoice.status === "sent"),
+              intake: item.intakeOpen,
               worker: item.worker,
             }))}
           />
@@ -194,6 +207,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             payment={payment}
             finished={finished}
             counts={{ need: needCount, review: reviewCount, complete: completeCount }}
+            intake={intake}
             panels={{
               need: (
                 <div className="grid gap-4">
@@ -219,8 +233,58 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
           />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">You have no open returns. File a new return to start a document list.</p>
+        <p className="text-sm text-muted-foreground">You have no open returns. File a new return to start the intake forms.</p>
       )}
     </div>
   );
+}
+
+type PacketRow = {
+  id: string;
+  template_id: number | null;
+  template_ref: string | null;
+  status: string;
+  sign_url: string | null;
+  sent_at: string | null;
+  signer_states: unknown;
+};
+
+async function intakeRows(returnId: string, taxpayerType: string, spouseName: string, dataReady: boolean) {
+  const db = packetDb();
+  const dataHref = `/portal/data/${returnId}`;
+  if (!db) return intakeFormRows({ dataReady, dataHref, taxpayerType, spouseName, packets: [] });
+  const [packetsResult, templatesResult, previews] = await Promise.all([
+    db.from("signing_packets").select("id,template_id,template_ref,status,sign_url,sent_at,signer_states").eq("return_id", returnId),
+    db.from("signing_templates").select("id,name,kind,docuseal_template_id"),
+    templatePreviewUrls(),
+  ]);
+  if (packetsResult.error) throw packetsResult.error;
+  if (templatesResult.error) throw templatesResult.error;
+  const templates = (templatesResult.data ?? []) as { id: string; name: string; kind: string | null; docuseal_template_id: number | null }[];
+  const envTemplate = Number(process.env.DOCUSEAL_ENGAGEMENT_TEMPLATE_ID);
+  const previewFor = (template: { docuseal_template_id: number | null } | undefined) =>
+    template?.docuseal_template_id ? previews.get(template.docuseal_template_id) ?? null : null;
+  const packets = ((packetsResult.data ?? []) as PacketRow[]).map((packet): IntakePacket => {
+    const listed = packet.template_ref ? templates.find((template) => template.id === packet.template_ref) : undefined;
+    const byDocuseal = templates.find((template) => template.docuseal_template_id === packet.template_id);
+    const template = listed ?? byDocuseal;
+    const templateKind = template?.kind || (envTemplate > 0 && packet.template_id === envTemplate ? "engagement" : null);
+    return {
+      id: packet.id,
+      templateKind,
+      status: packet.status,
+      signUrl: packet.sign_url,
+      sentAt: packet.sent_at,
+      preview: previewFor(template),
+      signer: packetSigners(packet.signer_states)[0],
+    };
+  });
+  return intakeFormRows({
+    dataReady,
+    dataHref,
+    taxpayerType,
+    spouseName,
+    packets,
+    previewForKind: (kind) => previewFor(templates.find((template) => template.kind === kind || (kind === "data" && /data form|intake/i.test(template.name)))),
+  });
 }

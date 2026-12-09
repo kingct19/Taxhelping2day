@@ -29,6 +29,12 @@ export async function saveAutomationAction(draft: AutomationDraft): Promise<{ er
   for (const tagId of [parsed.tagId, parsed.conditionTagId, parsed.addTagId, parsed.removeTagId]) {
     if (tagId && !ids.has(tagId)) return { error: "That tag is no longer in the list." };
   }
+  if (parsed.smartdocTemplateId) {
+    // docuseal calls the automation runner, which this module also starts.
+    const { sendableDocumentError } = await import("@/lib/smartdoc-delivery");
+    const unavailable = await sendableDocumentError(parsed.smartdocTemplateId);
+    if (unavailable) return { error: unavailable };
+  }
   await store.saveAutomation(parsed);
   refresh();
   return { error: null };

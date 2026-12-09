@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { signDocument } from "@/lib/actions";
+import { emptyClientIntake, feeIntervals, type ClientIntake } from "@/lib/client-intake";
 import { bankMethods, type BankMethod } from "@/lib/intake-forms";
 import type { SignatureRecord } from "@/lib/types";
 import { SignaturePad } from "@/components/signature-pad";
@@ -23,14 +24,14 @@ function methodLabel(method: BankMethod): string {
   }
 }
 
-export function BankPanel({ signed }: { signed: SignatureRecord | null }) {
+export function BankPanel({ signed, intake = emptyClientIntake() }: { signed: SignatureRecord | null; intake?: ClientIntake }) {
   const [method, setMethod] = useState<BankMethod>("direct_deposit");
   const needsAccount = method !== "paper_check";
   return (
     <section id="bank" className="grid gap-3 rounded-lg border border-border bg-card px-3 py-3">
       <div>
         <h2 className="text-sm font-medium">Credit and bank authorization</h2>
-        <p className="mt-1 text-sm text-muted-foreground">This tells the firm how a refund or a balance due should be handled. It does not pay the firm’s invoice.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Refund instructions stay on this form. Card numbers and CVVs are entered in Stripe and are not stored here. Do not send a bank username or password.</p>
       </div>
       {signed ? (
         <a className="text-sm underline" href={`/files/signatures/${signed.id}`}>
@@ -71,10 +72,31 @@ export function BankPanel({ signed }: { signed: SignatureRecord | null }) {
               </label>
             </>
           ) : null}
+          <label className="grid gap-1 text-sm">
+            Amount authorized for firm fees
+            <Input name="feeAmount" defaultValue={intake.feeAmount} placeholder="As invoiced" maxLength={20} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Service
+            <Input name="feeService" defaultValue={intake.feeService} placeholder="Tax preparation" maxLength={80} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Charge schedule
+            <select className="h-9 rounded-lg border bg-background px-2" name="feeInterval" defaultValue={intake.feeInterval}>
+              <option value="">As billed</option>
+              {feeIntervals.map((interval) => <option key={interval} value={interval}>{interval}</option>)}
+            </select>
+          </label>
+          <p className="text-sm text-muted-foreground">
+            {intake.cardLast4 ? `Card on file ends in ${intake.cardLast4}.` : "No card is on file yet. Add one in Stripe before the firm charges a fee."}
+          </p>
           <SignaturePad />
           <Button type="submit" className="w-fit">Sign authorization</Button>
         </form>
       )}
+      <form action="/api/stripe/setup" method="post">
+        <Button type="submit" variant="outline" className="w-fit">Save a card in Stripe</Button>
+      </form>
     </section>
   );
 }

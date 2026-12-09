@@ -1,3 +1,4 @@
+import { returnDataFormReady } from "@/lib/data-wizard";
 import { intakeFormGap } from "@/lib/intake-forms";
 import type { CatalogLists, SeasonStage } from "@/lib/season";
 import { documentRequests, documentsForId, scopeHousehold } from "@/lib/season";
@@ -82,10 +83,10 @@ export function advanceBlocker(input: GateInput): string | null {
     case "documents": {
       const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, "preparation", input.catalog, profile);
       if (intake) return intake;
-      const forms = intakeFormGap(profile, signatures, input.letter);
+      const forms = intakeFormGap(profile, signatures, input.letter, returnDataFormReady(profile, workflow.desk, workflow.taxpayerType));
       if (forms) return forms;
-      if (!invoice || (invoice.status !== "sent" && invoice.status !== "paid" && invoice.status !== "waived")) {
-        return "Send, pay, or waive the invoice before preparation.";
+      if (!invoice || (invoice.status !== "paid" && invoice.status !== "waived")) {
+        return "The invoice has to be paid, or waived, before preparation.";
       }
       return null;
     }
@@ -99,8 +100,8 @@ export function advanceBlocker(input: GateInput): string | null {
       const pending = version.some((item) => item.status === "needed");
       const signed = version.some((item) => item.status === "signed");
       if (!signed || pending) return "Form 8879 for this version is not signed.";
-      if (!invoice || (invoice.status !== "sent" && invoice.status !== "paid" && invoice.status !== "waived")) {
-        return "Send, pay, or waive the invoice before filing.";
+      if (!invoice || (invoice.status !== "paid" && invoice.status !== "waived")) {
+        return "The invoice has to be paid, or waived, before filing.";
       }
       return null;
     }

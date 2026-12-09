@@ -166,12 +166,37 @@ async function applyRule(rule: Automation, item: TeamReturn, key: string, revali
   if (rule.emailSubject && rule.emailBody) await sendRuleEmail(rule, current);
   if (rule.addTagId) await store.addReturnTag(current.id, rule.addTagId);
   if (rule.removeTagId) await store.removeReturnTag(current.id, rule.removeTagId);
+  if (rule.smartdocTemplateId) {
+    const author = await staffId();
+    const note = async (body: string) => {
+      if (!author) return;
+      await store.addMessage({
+        profileId: current.profileId,
+        returnId: current.id,
+        authorId: author,
+        authorRole: "staff",
+        kind: "note",
+        body,
+      });
+    };
+    try {
+      // smartdoc-delivery imports docuseal, and docuseal calls back into this runner.
+      const { sendAutomationDocument } = await import("@/lib/smartdoc-delivery");
+      const sent = await sendAutomationDocument(rule.smartdocTemplateId, current.profileId, current.id);
+      if (sent.error && !sent.skipped) await note(`Automation “${rule.name}” could not send ${sent.name}. ${sent.error}`);
+    } catch {
+      await note(`Automation “${rule.name}” could not send the document.`);
+    }
+  }
   await store.recordAutomationFire(rule.id, current.id, key);
   touch(current.profileId, current.id, revalidate);
   return current;
 }
 
 async function runForReturn(signal: ReturnSignal) {
+  // Same cycle as the document send: docuseal completes a packet by calling this runner.
+  const { ensurePaymentAutomation } = await import("@/lib/smartdoc-automation");
+  await ensurePaymentAutomation();
   const store = getStore();
   let item = (await store.listTeamReturns()).find((row) => row.id === signal.returnId);
   if (!item || item.archivedAt || item.stage === "canceled") return;

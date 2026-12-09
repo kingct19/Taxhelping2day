@@ -6,9 +6,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { packetDb, templatePreviewUrls } from "@/lib/docuseal";
 import type { LetterPhase } from "@/lib/engagement";
-import { dataFormReady, poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
+import { returnDataFormReady } from "@/lib/data-wizard";
+import { poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
+import type { ReturnDesk } from "@/lib/return-desk";
 import { packetFiles, packetSigners } from "@/lib/smartdoc-prefill";
-import type { Profile, SignatureRecord } from "@/lib/types";
+import type { Profile, SignatureRecord, TaxpayerType } from "@/lib/types";
 
 type TemplatePreview = { id: string; name: string; kind: string | null; docuseal_template_id: number | null; archived_at: string | null };
 type PacketRow = { id: string; template_id: number | null; template_ref: string | null; status: string; signer_states?: unknown; files?: unknown };
@@ -105,6 +107,8 @@ export async function FormsTab({
   profile,
   letter,
   signatures,
+  desk,
+  taxpayerType,
 }: {
   profileId: string;
   returnId: string;
@@ -112,10 +116,12 @@ export async function FormsTab({
   profile: Profile;
   letter: LetterPhase | undefined;
   signatures: SignatureRecord[];
+  desk: ReturnDesk;
+  taxpayerType: TaxpayerType;
 }) {
   const poa = signatures.find((item) => item.kind === "poa") ?? null;
   const bank = signedKind(signatures, "bank");
-  const ready = dataFormReady(profile);
+  const ready = returnDataFormReady(profile, desk, taxpayerType);
   const db = packetDb();
   const [previews, templatesResult, packetsResult] = await Promise.all([
     templatePreviewUrls(),
@@ -129,7 +135,11 @@ export async function FormsTab({
   const letterId = Number(process.env.DOCUSEAL_ENGAGEMENT_TEMPLATE_ID);
   const letterPreview = previewSrc(templates, previews, (template) => template.kind === "engagement" || template.docuseal_template_id === letterId);
   const dataPreview = previewSrc(templates, previews, (template) => template.kind !== "engagement" && includesName(template, ["data form", "intake"]));
-  const bankPreview = previewSrc(templates, previews, (template) => template.kind !== "engagement" && includesName(template, ["bank", "credit"]));
+  const paymentTemplate = templates.find((template) => template.kind === "payment" && !template.archived_at);
+  const paymentPacket = packets.find((packet) => packet.template_ref === paymentTemplate?.id);
+  const paymentPhase = paymentPacket ? signingPhase(paymentPacket.status, packetSigners(paymentPacket.signer_states)[0]) : null;
+  const paymentSigned = Boolean(bank) || paymentPhase === "signed";
+  const bankPreview = previewSrc(templates, previews, (template) => template.kind === "payment" || (template.kind !== "engagement" && includesName(template, ["bank", "credit"])));
   const poaPreview = previewSrc(templates, previews, (template) => template.kind !== "engagement" && includesName(template, ["2848", "power of attorney", "poa"]));
   const letterDownload = letter === "signed" || signatures.some((item) => item.kind === "engagement") ? letterFile(packets, templates, letterId, signatures) : null;
 
@@ -142,18 +152,18 @@ export async function FormsTab({
       <ul className="grid divide-y">
         <FormRow
           title="Data form"
-          detail="Name, email, phone, and address."
-          status={ready ? "Complete" : "Needs attention"}
+          detail={ready ? "Saved for this return." : "The client finishes this in the portal for this return."}
+          status={ready ? "Done" : "Needs you"}
           tone={ready ? "success" : "warning"}
           src={dataPreview}
         />
         <FormRow
-          title="Credit and bank authorization"
-          detail="How a refund or balance is handled."
-          status={bank ? "Signed" : "Not started"}
-          tone={bank ? "success" : "warning"}
+          title="Payment authorization"
+          detail="DocuSeal emails this when the return opens. The client and the firm both sign it."
+          status={paymentSigned ? "Signed" : paymentPhase ? letterLabel(paymentPhase) : "Not started"}
+          tone={paymentSigned ? "success" : paymentPhase === "declined" ? "destructive" : paymentPhase ? "progress" : "neutral"}
           src={bankPreview}
-          download={bank ? `/files/signatures/${bank.id}` : null}
+          download={bank ? `/files/signatures/${bank.id}` : paymentPhase === "signed" && paymentPacket && packetFiles(paymentPacket.files).length > 0 ? `/files/packets/${paymentPacket.id}/0` : null}
         />
         <FormRow title="Engagement letter" detail="The agreement for this return." status={letterLabel(letter)} tone={letterTone(letter)} src={letterPreview} download={letterDownload}>
           <EngagementPacket profileId={profileId} returnId={returnId} email={email} embedded />
@@ -167,7 +177,7 @@ export async function FormsTab({
               detail="Form 2848. The firm submits it to the IRS."
               src={poaPreview}
               status={signed ? "Signed" : "Not started"}
-              tone={signed ? "success" : "warning"}
+              tone={signed ? "success" : "neutral"}
               download={signed ? `/files/signatures/${signed.id}` : null}
             />
           );

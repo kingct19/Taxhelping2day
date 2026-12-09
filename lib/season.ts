@@ -269,10 +269,11 @@ export function seasonFor(
   intake: IntakeAnswers = emptyIntake(),
   catalog?: CatalogLists,
   scope?: { threads: RequestThread[]; filingTypeId: string },
+  dataReady?: boolean,
 ): SeasonStage {
   if (!profile.name || !profile.address || !profile.taxIdLast4) return "profile";
   if (!intake.answered) return "scope";
-  const signed = intakeFormsComplete(profile, signatures);
+  const signed = intakeFormsComplete(profile, signatures, undefined, dataReady);
   const requests = scopeHousehold(
     scope
       ? intake.answered

@@ -2,6 +2,7 @@ import { SeasonDashboard, type DashboardFile, type DashboardTask } from "@/compo
 import { requireProfile } from "@/lib/auth";
 import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { documentsForReturn } from "@/lib/client-home";
+import { returnDataFormReady } from "@/lib/data-wizard";
 import { emptyIntake } from "@/lib/filing-needs";
 import { requestThreads } from "@/lib/request-thread";
 import { seasonFor } from "@/lib/season";
@@ -33,6 +34,7 @@ export default async function DashboardPage() {
         item.desk.intakeAnswered ? { answered: true, needs: item.desk.filingNeeds } : emptyIntake(),
         catalog,
         { threads, filingTypeId: item.filingTypeId || item.taxpayerType },
+        returnDataFormReady(client, item.desk, item.taxpayerType),
       );
       files.push({
         id: item.id,

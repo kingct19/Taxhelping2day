@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const selectStyle = "h-8 appearance-none rounded-md bg-muted px-2.5 text-xs font-medium text-foreground outline-none";
+const selectStyle = "h-11 appearance-none rounded-md bg-muted px-2.5 text-base font-medium text-foreground outline-none lg:h-8 lg:text-xs";
 
 function waitingFilter(value: string | undefined): Exclude<WaitingOn, null> | undefined {
   if (value === "staff" || value === "client") return value;

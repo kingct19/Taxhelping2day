@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyClientIntake } from "@/lib/client-intake";
 import { intakeFormGap, intakeGaps, requiredPoaParties } from "@/lib/intake-forms";
 import type { Profile, SignatureRecord } from "@/lib/types";
 
@@ -18,6 +19,7 @@ const profile: Profile = {
   taxIdLast4: "1234",
   spouseName: "Ben Client",
   taxYears: "2025",
+  intake: { ...emptyClientIntake(), dob: "1980-01-02", filingStatus: "mfj" },
   createdAt: "2026-01-01T00:00:00.000Z",
   starred: false,
   snoozedUntil: null,
