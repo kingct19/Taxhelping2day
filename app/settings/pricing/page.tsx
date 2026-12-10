@@ -8,7 +8,7 @@ export default async function PricingSettingsPage() {
   const catalog = await getStore().getFilingCatalog();
 
   return (
-    <SettingsFrame layout="page" title="Pricing" description="These prices draft the estimate. Staff approve it before the client is asked to pay.">
+    <SettingsFrame layout="page" title="Price book" description="These cards and prices draft the estimate. Staff approve it before the client is asked to pay.">
       <PriceListEditor catalog={catalog} />
     </SettingsFrame>
   );

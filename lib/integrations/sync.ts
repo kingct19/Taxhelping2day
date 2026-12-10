@@ -28,7 +28,8 @@ import {
 } from "@/lib/integrations/rules";
 import { signatureDownloadName } from "@/lib/return-documents";
 import { requestThreads } from "@/lib/request-thread";
-import { estimateForProfile } from "@/lib/fee-schedule";
+import { billedKeys, mergeQuoteLines, quoteApprovalBlock, quoteLines, quoteTotal } from "@/lib/fee-schedule";
+import { clientIntake } from "@/lib/client-intake";
 import { getStore } from "@/lib/store";
 
 export type PushAlert = {
@@ -169,29 +170,36 @@ export async function syncReturn(returnId: string): Promise<void> {
   }
 }
 
+function quickBooksLines(invoice: { amountCents: number; lines: { label: string; amountCents: number; needsPrice: boolean }[] }, fallback: string) {
+  const priced = invoice.lines.filter((line) => !line.needsPrice && line.amountCents > 0);
+  if (priced.length === 0) return [{ amount: dollarsFromCents(invoice.amountCents), description: fallback }];
+  return priced.map((line) => ({ amount: dollarsFromCents(line.amountCents), description: line.label }));
+}
+
 export async function syncInvoiceDraft(returnId: string): Promise<void> {
   try {
     const store = getStore();
     const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
-    const invoice = (await store.listInvoices(returnId))[0];
+    const invoices = await store.listInvoices(returnId);
+    const invoice = invoices.find((row) => row.status === "draft") ?? invoices.find((row) => row.status === "sent");
     const profile = item ? await store.getProfile(item.profileId) : null;
     if (!item || !invoice || !profile || invoice.status === "waived") return;
     const config = await quickBooksConfig();
     if (!config?.realmId) return;
-    await attempt({ provider: "quickbooks", action: "invoice-draft", profileId: item.profileId, returnId, subjectId: returnId }, async () => {
+    const subjectId = invoices.some((row) => row.id !== invoice.id && row.status !== "draft") ? invoice.id : returnId;
+    await attempt({ provider: "quickbooks", action: "invoice-draft", profileId: item.profileId, returnId, subjectId }, async () => {
       if (!config.itemId) throw new Error("Choose the QuickBooks service item in Settings.");
       await syncClient(item.profileId);
       const repo = getIntegrations();
       const customer = await repo.findLink("quickbooks", "customer", item.profileId);
       if (!customer) throw new Error("QuickBooks has no customer for this client yet.");
-      const existing = await repo.findLink("quickbooks", "invoice", returnId);
+      const existing = await repo.findLink("quickbooks", "invoice", subjectId);
       const saved = await upsertDraftInvoice({
         realmId: config.realmId,
         customerId: customer.externalId,
         itemId: config.itemId,
         email: profile.email,
-        amount: dollarsFromCents(invoice.amountCents),
-        description: `${item.taxYear} ${item.entity}`,
+        lines: quickBooksLines(invoice, `${item.taxYear} ${item.entity}`),
         invoiceId: existing?.externalId ?? null,
         syncToken: typeof existing?.meta.syncToken === "string" ? existing.meta.syncToken : null,
       });
@@ -201,9 +209,9 @@ export async function syncInvoiceDraft(returnId: string): Promise<void> {
         purpose: "invoice",
         profileId: item.profileId,
         returnId,
-        subjectId: returnId,
+        subjectId,
         externalId: saved.id,
-        meta: { syncToken: saved.syncToken, ...(previousUrl ? { paymentUrl: previousUrl } : {}) },
+        meta: { syncToken: saved.syncToken, portalInvoiceId: invoice.id, ...(previousUrl ? { paymentUrl: previousUrl } : {}) },
       });
     });
   } catch (error) {
@@ -214,23 +222,32 @@ export async function syncInvoiceDraft(returnId: string): Promise<void> {
 export async function deliverQuickBooksInvoice(returnId: string): Promise<void> {
   const store = getStore();
   const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
-  const invoice = (await store.listInvoices(returnId))[0];
+  const invoices = await store.listInvoices(returnId);
+  const invoice = invoices.find((row) => row.status === "draft") ?? invoices.find((row) => row.status !== "waived" && row.status !== "paid");
   const profile = item ? await store.getProfile(item.profileId) : null;
   if (!item || !invoice || !profile) throw new Error("Return not found.");
   if (invoice.status === "waived") throw new Error("A waived fee is not sent to QuickBooks.");
+  const letterSigned = (await store.listSignatures(item.profileId)).some((signature) => signature.kind === "engagement");
+  if (invoice.lines.length > 0) {
+    const block = quoteApprovalBlock(invoice.lines, item.desk.letterServices, letterSigned);
+    if (block) throw new Error(block);
+  } else if (!letterSigned) {
+    throw new Error("The engagement letter has to be signed before this invoice is sent.");
+  }
   const config = await quickBooksConfig();
   if (!config?.realmId) throw new Error("QuickBooks is not connected.");
   await syncInvoiceDraft(returnId);
-  const link = await getIntegrations().findLink("quickbooks", "invoice", returnId);
+  const subjectId = invoices.some((row) => row.id !== invoice.id && row.status !== "draft") ? invoice.id : returnId;
+  const link = await getIntegrations().findLink("quickbooks", "invoice", subjectId);
   if (!link) throw new Error("QuickBooks does not have a draft invoice yet.");
   try {
     await sendQuickBooksInvoice(config.realmId, link.externalId, profile.email);
     await rememberInvoicePaymentUrl(returnId);
-    await store.saveInvoice({ returnId, amountCents: invoice.amountCents, status: "sent", instructions: invoice.instructions });
-    await getIntegrations().savePush({ provider: "quickbooks", action: "invoice-send", profileId: item.profileId, returnId, subjectId: returnId, status: "sent", error: "" });
+    await store.saveInvoice({ id: invoice.id, returnId, amountCents: invoice.amountCents, status: "sent", instructions: invoice.instructions, lines: invoice.lines });
+    await getIntegrations().savePush({ provider: "quickbooks", action: "invoice-send", profileId: item.profileId, returnId, subjectId, status: "sent", error: "" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "QuickBooks could not send the invoice.";
-    await getIntegrations().savePush({ provider: "quickbooks", action: "invoice-send", profileId: item.profileId, returnId, subjectId: returnId, status: "failed", error: message });
+    await getIntegrations().savePush({ provider: "quickbooks", action: "invoice-send", profileId: item.profileId, returnId, subjectId, status: "failed", error: message });
     throw new Error(message);
   }
 }
@@ -239,14 +256,16 @@ export async function refreshQuickBooksInvoice(returnId: string): Promise<void> 
   try {
     const config = await quickBooksConfig();
     if (!config?.realmId) return;
-    const link = await getIntegrations().findLink("quickbooks", "invoice", returnId);
-    if (!link) return;
-    const invoice = (await getStore().listInvoices(returnId))[0];
-    if (!invoice || invoice.status === "waived" || invoice.status === "paid") return;
-    const balance = await readInvoiceBalance(config.realmId, link.externalId);
-    if (balance.paymentUrl) await saveInvoicePaymentUrl(link, balance.paymentUrl);
-    if (balance.emailed && balance.balance === 0) {
-      await getStore().saveInvoice({ returnId, amountCents: invoice.amountCents, status: "paid", instructions: invoice.instructions });
+    const links = (await getIntegrations().listLinks("quickbooks", "invoice")).filter((row) => row.returnId === returnId);
+    const invoices = await getStore().listInvoices(returnId);
+    for (const link of links) {
+      const invoice = invoices.find((row) => row.id === link.meta.portalInvoiceId) ?? invoices.find((row) => link.subjectId === returnId);
+      if (!invoice || invoice.status === "waived" || invoice.status === "paid") continue;
+      const balance = await readInvoiceBalance(config.realmId, link.externalId);
+      if (balance.paymentUrl) await saveInvoicePaymentUrl(link, balance.paymentUrl);
+      if (balance.emailed && balance.balance === 0) {
+        await getStore().saveInvoice({ id: invoice.id, returnId, amountCents: invoice.amountCents, status: "paid", instructions: invoice.instructions, lines: invoice.lines });
+      }
     }
   } catch (error) {
     console.error(error);
@@ -275,7 +294,8 @@ export async function invoicePaymentUrls(returnIds: string[]): Promise<Map<strin
 }
 
 async function rememberInvoicePaymentUrl(returnId: string): Promise<string | null> {
-  const link = await getIntegrations().findLink("quickbooks", "invoice", returnId);
+  const links = (await getIntegrations().listLinks("quickbooks", "invoice")).filter((link) => link.returnId === returnId);
+  const link = links.find((item) => typeof item.meta.portalInvoiceId === "string") ?? links[0];
   if (!link) return null;
   const cached = customerPayUrl(link.meta.paymentUrl);
   if (cached) return cached;
@@ -364,20 +384,43 @@ export async function draftEngagementInvoice(returnId: string): Promise<void> {
     const store = getStore();
     const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
     if (!item) return;
-    const existing = (await store.listInvoices(returnId))[0];
-    if (existing) return;
-    const catalog = await store.getFilingCatalog();
     const profile = await store.getProfile(item.profileId);
-    const typeId = item.filingTypeId || item.taxpayerType;
-    const estimated = profile ? estimateForProfile(catalog.rates, profile) : null;
-    const fee = estimated ?? catalog.types.find((type) => type.id === typeId)?.feeCents ?? null;
-    if (!fee) return;
-    await store.saveInvoice({
-      returnId,
-      amountCents: fee,
-      status: "draft",
-      instructions: "Draft estimate from the price list. Approve it before the client is asked to pay.",
+    if (!profile) return;
+    const catalog = await store.getFilingCatalog();
+    const calculated = quoteLines(catalog.rates, {
+      services: item.services,
+      taxpayerType: item.taxpayerType,
+      intake: item.desk.dataForm ?? clientIntake(profile),
+      bookkeepingMonths: item.desk.serviceChoices.bookkeepingMonths,
+      payrollForms: item.desk.serviceChoices.payrollForms,
     });
+    const invoices = await store.listInvoices(returnId);
+    const locked = invoices.filter((row) => row.status !== "draft");
+    const covered = new Set(locked.flatMap((row) => billedKeys(row.lines, item.services)));
+    const fresh = calculated.filter((line) => !covered.has(line.key));
+    const draft = invoices.find((row) => row.status === "draft");
+    if (draft) {
+      const lines = mergeQuoteLines(fresh, draft.lines);
+      await store.saveInvoice({
+        id: draft.id,
+        returnId,
+        amountCents: quoteTotal(lines),
+        status: "draft",
+        instructions: draft.instructions,
+        lines,
+      });
+    } else if (fresh.length > 0) {
+      await store.saveInvoice({
+        returnId,
+        amountCents: quoteTotal(fresh),
+        status: "draft",
+        instructions: "Draft estimate from the price list. Approve it before the client is asked to pay.",
+        lines: fresh,
+        create: true,
+      });
+    } else {
+      return;
+    }
     await syncInvoiceDraft(returnId);
   } catch (error) {
     console.error(error);

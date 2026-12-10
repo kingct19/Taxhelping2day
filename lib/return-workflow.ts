@@ -109,6 +109,43 @@ export function nextStage(stage: Stage): Stage | null {
   return stageOrder[index + 1];
 }
 
+export function engagementHasTaxReturn(services: readonly ServiceLine[]): boolean {
+  return services.length === 0 || services.includes("tax_return");
+}
+
+export function engagementLabel(services: readonly ServiceLine[]): string {
+  if (engagementHasTaxReturn(services)) return "";
+  const names = services.map((service) => serviceLabel(service));
+  if (names.length === 0) return "Service";
+  if (names.length === 1) return names[0] ?? "Service";
+  const last = names[names.length - 1] ?? "Service";
+  return `${names.slice(0, -1).join(", ")} and ${last}`;
+}
+
+export function nextEngagementStage(stage: Stage, services: readonly ServiceLine[]): Stage | null {
+  if (engagementHasTaxReturn(services)) return nextStage(stage);
+  switch (stage) {
+    case "lead":
+      return "onboarding";
+    case "onboarding":
+      return "documents";
+    case "documents":
+    case "preparation":
+    case "review":
+    case "approval":
+    case "filing":
+    case "delivery":
+      return "renewal";
+    case "renewal":
+    case "canceled":
+      return null;
+    default: {
+      const exhaustive: never = stage;
+      return exhaustive;
+    }
+  }
+}
+
 export function sendBackTarget(stage: Stage): Stage | null {
   switch (stage) {
     case "review":

@@ -1,30 +1,36 @@
 import Image from "next/image";
+import { ArrowRightIcon, BriefcaseIcon, CalendarIcon, type LucideIcon, MilestoneIcon, UserRoundIcon, UserRoundCheckIcon } from "lucide-react";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { RememberForm, RememberLink } from "@/components/remember-view";
+import { ReturnRow } from "@/components/returns/return-row";
+import { RowActions } from "@/components/returns/row-actions";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { saveReturnWorkflow } from "@/lib/actions";
+import { deleteStaffReturn, saveReturnWorkflow } from "@/lib/actions";
 import { requireProfile } from "@/lib/auth";
 import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { staffNext } from "@/lib/next-action";
 import { requestThreads } from "@/lib/request-thread";
-import { isStage, shownStage, stages, type WaitingOn } from "@/lib/return-workflow";
-import { stageTone } from "@/lib/status-tone";
+import { isServiceWorkId, serviceWorkIds, serviceWorkItems, serviceWorkLabel, serviceWorkStateLabel, serviceWorkTone } from "@/lib/return-desk";
+import { engagementHasTaxReturn, engagementLabel, isStage, shownStage, stageIndex, stages, type Stage, type TeamReturn, type WaitingOn } from "@/lib/return-workflow";
+import { stageTone, type StatusTone } from "@/lib/status-tone";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
-import { taxpayerTypeLabel, type Message } from "@/lib/types";
+import { taxpayerTypeLabel, type Message, type TaxpayerType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 const selectStyle = "h-11 appearance-none rounded-md bg-muted px-2.5 text-base font-medium text-foreground outline-none lg:h-8 lg:text-xs";
+const pageSize = 10;
+const sheetCell = "border-r border-foreground/10 px-3 py-2.5 text-left align-middle whitespace-nowrap last:border-r-0";
+const sheetHead = `${sheetCell} font-medium`;
 
 function waitingFilter(value: string | undefined): Exclude<WaitingOn, null> | undefined {
   if (value === "staff" || value === "client") return value;
@@ -57,7 +63,25 @@ function waitingTone(waiting: Exclude<WaitingOn, null>) {
   }
 }
 
-type ReturnsView = { q?: string; owner?: string; stage?: string; requests?: string; waiting?: string };
+const boardSorts = ["due", "due-desc", "year", "year-asc", "client", "client-desc", "service", "return", "stage", "preparer", "moved"] as const;
+type BoardSort = (typeof boardSorts)[number];
+type WorkKind = "return" | "service";
+
+function isBoardSort(value: string): value is BoardSort {
+  return boardSorts.some((item) => item === value);
+}
+
+function isWorkKind(value: string): value is WorkKind {
+  switch (value) {
+    case "return":
+    case "service":
+      return true;
+    default:
+      return false;
+  }
+}
+
+type ReturnsView = { q?: string; owner?: string; stage?: string; requests?: string; waiting?: string; service?: string; sort?: BoardSort; kind?: WorkKind; year?: string };
 
 function savedReturns(raw: string | null): ReturnsView {
   if (!raw) return {};
@@ -71,6 +95,10 @@ function savedReturns(raw: string | null): ReturnsView {
     if (typeof item.stage === "string" && isStage(item.stage)) view.stage = item.stage;
     if (item.requests === "review" || item.requests === "waiting") view.requests = item.requests;
     if (item.waiting === "staff" || item.waiting === "client") view.waiting = item.waiting;
+    if (typeof item.service === "string" && isServiceWorkId(item.service)) view.service = item.service;
+    if (typeof item.sort === "string" && isBoardSort(item.sort)) view.sort = item.sort;
+    if (typeof item.kind === "string" && isWorkKind(item.kind)) view.kind = item.kind;
+    if (typeof item.year === "string" && /^\d{4}$/.test(item.year)) view.year = item.year;
     return view;
   } catch {
     return {};
@@ -79,10 +107,10 @@ function savedReturns(raw: string | null): ReturnsView {
 
 function boardHref(current: ReturnsView, patch: { q?: string | null; owner?: string | null; stage?: string | null; requests?: string | null; waiting?: string | null }) {
   const next: ReturnsView = { ...current };
+  const writable = next as Record<string, string | undefined>;
   for (const [key, value] of Object.entries(patch)) {
-    const name = key as keyof ReturnsView;
-    if (value) next[name] = value;
-    else delete next[name];
+    if (value) writable[key] = value;
+    else delete next[key as keyof ReturnsView];
   }
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(next)) {
@@ -90,6 +118,22 @@ function boardHref(current: ReturnsView, patch: { q?: string | null; owner?: str
   }
   const search = params.toString();
   return { href: search ? `/returns?${search}` : "/returns", saved: JSON.stringify(next) };
+}
+
+function pageHref(current: ReturnsView, page: number) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(current)) {
+    if (value) params.set(key, value);
+  }
+  if (page > 1) params.set("page", String(page));
+  const search = params.toString();
+  return search ? `/returns?${search}` : "/returns";
+}
+
+function pageNumber(value: string | undefined, pageCount: number) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) return 1;
+  return Math.min(parsed, pageCount);
 }
 
 function todayStamp() {
@@ -122,6 +166,96 @@ function sameParty(entity: string, name: string) {
   return tokens(entity) === tokens(name);
 }
 
+function serviceSortLabel(item: TeamReturn): string {
+  const work = serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork);
+  if (work.length > 0) return work.map((row) => serviceWorkLabel(row.id)).join(", ");
+  return engagementHasTaxReturn(item.services) ? "Tax return" : "Service";
+}
+
+function returnSortLabel(item: TeamReturn): string {
+  if (!engagementHasTaxReturn(item.services)) return engagementLabel(item.services);
+  return taxpayerTypeLabel(item.taxpayerType);
+}
+
+type BoardRow = {
+  item: TeamReturn;
+  stage: Stage;
+  clientName: string;
+  next: { urgency: number };
+};
+
+function compareText(left: string, right: string, descending = false): number {
+  const order = left.localeCompare(right, "en");
+  return descending ? -order : order;
+}
+
+function compareDue(left: string | null, right: string | null, descending: boolean): number {
+  if (!left && !right) return 0;
+  if (!left) return 1;
+  if (!right) return -1;
+  return descending ? right.localeCompare(left) : left.localeCompare(right);
+}
+
+function compareBoard(
+  left: BoardRow,
+  right: BoardRow,
+  sort: BoardSort | undefined,
+  preparerName: (id: string | null) => string,
+): number {
+  const tie = compareText(left.clientName, right.clientName) || left.item.id.localeCompare(right.item.id);
+  switch (sort) {
+    case undefined:
+      return left.next.urgency - right.next.urgency || compareDue(left.item.due, right.item.due, false) || tie;
+    case "due":
+      return compareDue(left.item.due, right.item.due, false) || tie;
+    case "due-desc":
+      return compareDue(left.item.due, right.item.due, true) || tie;
+    case "year":
+      return right.item.taxYear - left.item.taxYear || tie;
+    case "year-asc":
+      return left.item.taxYear - right.item.taxYear || tie;
+    case "client":
+      return compareText(left.clientName, right.clientName) || left.item.id.localeCompare(right.item.id);
+    case "client-desc":
+      return compareText(left.clientName, right.clientName, true) || left.item.id.localeCompare(right.item.id);
+    case "service":
+      return compareText(serviceSortLabel(left.item), serviceSortLabel(right.item)) || tie;
+    case "return":
+      return compareText(returnSortLabel(left.item), returnSortLabel(right.item)) || right.item.taxYear - left.item.taxYear || tie;
+    case "stage":
+      return stageIndex(left.stage) - stageIndex(right.stage) || tie;
+    case "preparer":
+      return compareText(preparerName(left.item.owner) || "zzzz", preparerName(right.item.owner) || "zzzz") || tie;
+    case "moved": {
+      const leftMoved = left.item.stageEnteredAt || "";
+      const rightMoved = right.item.stageEnteredAt || "";
+      if (!leftMoved && !rightMoved) return tie;
+      if (!leftMoved) return 1;
+      if (!rightMoved) return -1;
+      return rightMoved.localeCompare(leftMoved) || tie;
+    }
+    default: {
+      const exhaustive: never = sort;
+      return exhaustive;
+    }
+  }
+}
+
+function returnTone(type: TaxpayerType): StatusTone {
+  switch (type) {
+    case "individual":
+      return "info";
+    case "business":
+      return "accent";
+    case "nonprofit":
+      return "success";
+    default: {
+      const exhaustive: never = type;
+      return exhaustive;
+    }
+  }
+}
+
 function dueLabel(due: string | null) {
   if (!due) return "No due date";
   const date = new Date(`${due}T00:00:00`);
@@ -130,11 +264,11 @@ function dueLabel(due: string | null) {
 }
 
 export default async function ReturnsPage({ searchParams }: {
-  searchParams: Promise<{ owner?: string; stage?: string; requests?: string; waiting?: string; q?: string; conflict?: string }>;
+  searchParams: Promise<{ owner?: string; stage?: string; requests?: string; waiting?: string; service?: string; sort?: string; kind?: string; year?: string; q?: string; page?: string; conflict?: string }>;
 }) {
   const staff = await requireProfile("staff");
   const query = await searchParams;
-  const named = ["q", "owner", "stage", "requests", "waiting"] as const;
+  const named = ["q", "owner", "stage", "requests", "waiting", "service", "sort", "kind", "year"] as const;
   const explicit = named.some((key) => query[key] !== undefined);
   const saved = explicit ? {} : savedReturns(decodeView((await cookies()).get(viewCookie.returns)?.value));
   const view = {
@@ -143,8 +277,13 @@ export default async function ReturnsPage({ searchParams }: {
     stage: query.stage ?? saved.stage,
     requests: query.requests ?? saved.requests,
     waiting: query.waiting ?? saved.waiting,
+    service: query.service ?? saved.service,
+    sort: (query.sort && isBoardSort(query.sort) ? query.sort : undefined) ?? saved.sort,
+    kind: (query.kind && isWorkKind(query.kind) ? query.kind : undefined) ?? saved.kind,
+    year: (query.year && /^\d{4}$/.test(query.year) ? query.year : undefined) ?? saved.year,
   };
   const waiting = waitingFilter(view.waiting);
+  const serviceFilter = view.service && isServiceWorkId(view.service) ? view.service : undefined;
   const today = todayStamp();
   const store = getStore();
   const [returns, profiles, requestRows, filings, authorizations] = await Promise.all([
@@ -152,7 +291,7 @@ export default async function ReturnsPage({ searchParams }: {
   ]);
   const people = new Map(profiles.map((person) => [person.id, person]));
   const photos = await clerkPhotosByEmail(profiles.map((person) => person.email));
-  const teammates = profiles.filter((person) => isActiveStaff(person));
+  const teammates = profiles.filter((person) => isActiveStaff(person)).map((person) => ({ id: person.id, name: person.name || person.email }));
   const nameOf = (id: string | null | undefined) => {
     if (!id) return "";
     const person = people.get(id);
@@ -162,7 +301,15 @@ export default async function ReturnsPage({ searchParams }: {
   const rows = returns.filter((item) => {
     const clientName = nameOf(item.profileId);
     if (view.q && ![item.entity, String(item.taxYear), clientName, people.get(item.profileId)?.email].join(" ").toLowerCase().includes(view.q.trim().toLowerCase())) return false;
-    return view.stage ? shownStage(item) === view.stage : shownStage(item) !== "renewal";
+    if (view.year && String(item.taxYear) !== view.year) return false;
+    if (view.kind === "return" && !engagementHasTaxReturn(item.services)) return false;
+    if (view.kind === "service" && engagementHasTaxReturn(item.services)) return false;
+    const stage = shownStage(item);
+    const work = serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork);
+    if (serviceFilter && !work.some((row) => row.id === serviceFilter && row.state !== "done")) return false;
+    if (view.stage) return stage === view.stage;
+    if (serviceFilter || view.kind === "service") return stage !== "canceled";
+    return stage !== "renewal";
   }).map((item) => {
     const clientName = nameOf(item.profileId) || "Unnamed customer";
     const stage = shownStage(item);
@@ -181,7 +328,7 @@ export default async function ReturnsPage({ searchParams }: {
     if (view.requests === "review") return threads.some((thread) => thread.latest.requestState === "responded" || thread.latest.requestState === "unavailable");
     if (view.requests === "waiting") return threads.some((thread) => thread.latest.requestState === "open" || thread.latest.requestState === "replacement");
     return true;
-  }).sort((a, b) => a.next.urgency - b.next.urgency || (a.item.due ?? "9999").localeCompare(b.item.due ?? "9999"));
+  });
   const onStaff = rows.filter((row) => row.stage !== "canceled" && row.item.waitingOn === "staff").length;
   const onClient = rows.filter((row) => row.stage !== "canceled" && row.item.waitingOn === "client").length;
   const unassigned = rows.filter((row) => !row.item.owner).length;
@@ -190,23 +337,17 @@ export default async function ReturnsPage({ searchParams }: {
     if (view.owner === "unassigned" && row.item.owner) return false;
     if (waiting && (row.stage === "canceled" || row.item.waitingOn !== waiting)) return false;
     return true;
-  });
-  const filters = { q: view.q, owner: view.owner, stage: view.stage, requests: view.requests, waiting };
+  }).sort((left, right) => compareBoard(left, right, view.sort, (id) => nameOf(id)));
+  const years = [...new Set(returns.map((item) => item.taxYear))].sort((left, right) => right - left);
+  const filters = { q: view.q, owner: view.owner, stage: view.stage, requests: view.requests, waiting, service: view.service, sort: view.sort, kind: view.kind, year: view.year };
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  const page = pageNumber(query.page, pageCount);
+  const paged = visible.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <div className="flex flex-col gap-4 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="max-w-2xl">
-            <h1 className="text-2xl font-semibold tracking-tight">Returns</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Start with the returns waiting on the firm. Open one to review what came in, ask for what is missing, and record the filing.
-            </p>
-          </div>
-          <Link href="/returns/samples" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
-            Sample clients
-          </Link>
-        </div>
+        <h1 className="text-2xl font-semibold tracking-tight">Returns/Services</h1>
         {query.conflict ? (
           <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
             This return changed before you saved. Open it and apply the change again.
@@ -240,7 +381,7 @@ export default async function ReturnsPage({ searchParams }: {
         </div>
         <Card>
           <CardContent className="flex flex-col gap-4">
-            <RememberForm view={viewCookie.returns} keys={["q", "owner", "stage", "requests", "waiting"]} className="flex flex-wrap items-end gap-3">
+            <RememberForm view={viewCookie.returns} keys={["q", "owner", "stage", "requests", "waiting", "service", "sort", "kind", "year"]} className="flex flex-wrap items-end gap-3">
               {waiting ? <input type="hidden" name="waiting" value={waiting} /> : null}
               <label className="grid gap-1 text-xs text-muted-foreground">
                 Find a customer
@@ -264,6 +405,47 @@ export default async function ReturnsPage({ searchParams }: {
                 </select>
               </label>
               <label className="grid gap-1 text-xs text-muted-foreground">
+                Service
+                <select className={selectStyle} name="service" defaultValue={view.service ?? ""}>
+                  <option value="">Any service</option>
+                  {serviceWorkIds.map((id) => (
+                    <option key={id} value={id}>{serviceWorkLabel(id)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                Year
+                <select className={selectStyle} name="year" defaultValue={view.year ?? ""}>
+                  <option value="">Any year</option>
+                  {years.map((year) => <option key={year} value={year}>{year}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                Show
+                <select className={selectStyle} name="kind" defaultValue={view.kind ?? ""}>
+                  <option value="">Returns and services</option>
+                  <option value="return">Tax returns</option>
+                  <option value="service">Services only</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                Sort
+                <select className={selectStyle} name="sort" defaultValue={view.sort ?? ""}>
+                  <option value="">Needs attention</option>
+                  <option value="due">Due date, soonest</option>
+                  <option value="due-desc">Due date, latest</option>
+                  <option value="year">Year, newest</option>
+                  <option value="year-asc">Year, oldest</option>
+                  <option value="client">Client, A to Z</option>
+                  <option value="client-desc">Client, Z to A</option>
+                  <option value="service">Service</option>
+                  <option value="return">Return type</option>
+                  <option value="stage">Stage</option>
+                  <option value="preparer">Preparer</option>
+                  <option value="moved">Recently moved</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
                 Documents
                 <select className={selectStyle} name="requests" defaultValue={view.requests ?? ""}>
                   <option value="">Any documents</option>
@@ -271,97 +453,137 @@ export default async function ReturnsPage({ searchParams }: {
                   <option value="waiting">Still with the customer</option>
                 </select>
               </label>
-              <Button type="submit" variant="outline">Show</Button>
-              <p className="pb-1.5 text-sm text-muted-foreground tabular-nums">
-                {visible.length} {visible.length === 1 ? "return" : "returns"}
-              </p>
             </RememberForm>
             {visible.length === 0 ? (
               <LiniqoEmpty {...liniqo.taxDesk}>
-                No returns in this view. A return is opened from the customer’s <Link href="/contacts">contact</Link>.
+                Nothing in this view. A file is opened from the customer’s <Link href="/contacts">contact</Link>.
               </LiniqoEmpty>
             ) : (
-              <ul>
-                <li className="hidden grid-cols-[minmax(0,1.2fr)_8.5rem_minmax(0,1.4fr)_8rem_8rem_auto] items-center gap-3 border-b px-1 pb-2 text-xs text-muted-foreground lg:grid">
-                  <span>Client</span>
-                  <span>Stage</span>
-                  <span>Next</span>
-                  <span>Due</span>
-                  <span>Preparer</span>
-                  <span className="sr-only">Open</span>
-                </li>
-                {visible.map(({ item, stage, next, clientName }) => {
+              <>
+              <div className="overflow-x-auto border-y border-foreground/10">
+              <table className="w-max min-w-full border-collapse">
+                <thead>
+                  <tr className="border-b border-foreground/10 text-xs font-medium text-muted-foreground">
+                    <th className={sheetHead}>
+                      <SortHeading icon={UserRoundIcon} label="Client" sort={view.sort === "client" ? "client-desc" : "client"} active={view.sort === "client" || view.sort === "client-desc"} filters={filters} />
+                    </th>
+                    <th className={sheetHead}>
+                      <SortHeading icon={BriefcaseIcon} label="Service" sort={view.sort === "service" ? undefined : "service"} active={view.sort === "service"} filters={filters} />
+                    </th>
+                    <th className={sheetHead}>
+                      <SortHeading icon={MilestoneIcon} label="Stage" sort={view.sort === "stage" ? undefined : "stage"} active={view.sort === "stage"} filters={filters} />
+                    </th>
+                    <th className={sheetHead}>
+                      <SortHeading icon={ArrowRightIcon} label="Next" sort={undefined} active={!view.sort} filters={filters} />
+                    </th>
+                    <th className={sheetHead}>
+                      <SortHeading icon={CalendarIcon} label="Due" sort={view.sort === "due" ? "due-desc" : "due"} active={view.sort === "due" || view.sort === "due-desc"} filters={filters} />
+                    </th>
+                    <th className={sheetHead}>
+                      <SortHeading icon={UserRoundCheckIcon} label="Preparer" sort={view.sort === "preparer" ? undefined : "preparer"} active={view.sort === "preparer"} filters={filters} />
+                    </th>
+                    <th className={sheetHead}><span className="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                {paged.map(({ item, stage, next, clientName }) => {
                   const email = people.get(item.profileId)?.email;
                   const filedAs = sameParty(item.entity, clientName) ? null : item.entity;
+                  const work = serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork);
+                  const hasReturn = engagementHasTaxReturn(item.services);
                   const owner = nameOf(item.owner) || "Unassigned";
+                  const meta = [String(item.taxYear), filedAs, email].filter((part) => part).join(" · ");
                   const overdue = stage !== "canceled" && Boolean(item.due && item.due < today);
                   const person = people.get(item.profileId);
                   const photo = shownAvatar(item.profileId, person?.avatarPath, person?.email, photos);
+                  const href = `/returns/${item.profileId}/${item.id}`;
                   return (
-                    <li key={item.id} className="border-b py-3 last:border-b-0">
-                      <div className="grid items-center gap-3 lg:grid-cols-[minmax(0,1.2fr)_8.5rem_minmax(0,1.4fr)_8rem_8rem_auto]">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <Avatar className="size-9">
+                    <ReturnRow key={item.id} href={href} className="cursor-pointer border-b border-foreground/10 outline-none last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40">
+                      <td className={sheetCell}>
+                        <div className="flex items-center gap-3">
+                          <Avatar className="size-8 shrink-0">
                             {photo ? <AvatarImage src={photo} alt="" /> : null}
                             <AvatarFallback className="text-xs">{initials(clientName)}</AvatarFallback>
                           </Avatar>
-                          <div className="min-w-0">
-                            <Link href={`/returns/${item.profileId}/${item.id}`} className="block truncate text-sm font-medium hover:underline">
+                          <div>
+                            <Link href={href} className="block text-sm font-medium whitespace-nowrap hover:underline">
                               {clientName}
                             </Link>
-                            <p className="truncate text-xs text-muted-foreground">
-                              {item.taxYear} {taxpayerTypeLabel(item.taxpayerType).toLowerCase()}
-                              {filedAs ? ` · ${filedAs}` : ""}
-                              {email ? ` · ${email}` : ""}
-                            </p>
+                            {meta ? <p className="text-xs whitespace-nowrap text-muted-foreground">{meta}</p> : null}
                           </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      </td>
+                      <td className={sheetCell}>
+                        <div className="flex items-center gap-1.5">
+                          {hasReturn ? <Badge variant={returnTone(item.taxpayerType)}>{taxpayerTypeLabel(item.taxpayerType)} return</Badge> : null}
+                          {work.map((row) => (
+                            <Badge key={row.id} variant={serviceWorkTone(row.state)}>{serviceWorkLabel(row.id)} · {serviceWorkStateLabel(row.state)}</Badge>
+                          ))}
+                        </div>
+                      </td>
+                      <td className={sheetCell}>
+                        <div className="flex items-center gap-1.5">
                           <Badge variant={stageTone(stage)}>{stages[stage]}</Badge>
                           {stage !== "canceled" && item.waitingOn ? <Badge variant={waitingTone(item.waitingOn)}>{waitingLabel(item.waitingOn)}</Badge> : null}
                         </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{next.headline}</p>
-                          {next.detail ? <p className="truncate text-xs text-muted-foreground">{next.detail}</p> : null}
-                        </div>
-                        <p className={cn("text-sm", overdue ? "font-medium text-red-600" : "text-muted-foreground")}>{dueLabel(item.due)}</p>
-                        <p className={cn("truncate text-sm", item.owner ? "text-foreground" : "text-muted-foreground")}>{owner}</p>
-                        <Link href={`/returns/${item.profileId}/${item.id}`} className={cn(buttonVariants({ size: "sm" }), "w-fit")}>
-                          Open return
-                        </Link>
-                      </div>
-                      <details key={item.revision} className="mt-2 lg:ps-12">
-                        <summary className="cursor-pointer text-xs text-muted-foreground">Assign</summary>
-                        <form action={saveReturnWorkflow.bind(null, item.id, item.revision)} className="mt-3 grid max-w-3xl gap-3 text-sm sm:grid-cols-3">
-                          <label className="grid gap-1">
-                            Preparer
-                            <select className={selectStyle} name="owner" defaultValue={item.owner ?? ""}>
-                              <option value="">Unassigned</option>
-                              {teammates.map((person) => (
-                                <option key={person.id} value={person.id}>{nameOf(person.id)}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="grid gap-1">
-                            Due date
-                            <Input type="date" name="due" defaultValue={item.due ?? ""} />
-                          </label>
-                          <label className="grid gap-1 sm:col-span-3">
-                            Note for the team
-                            <Input name="nextAction" maxLength={500} defaultValue={item.nextAction} placeholder="What should the next preparer know?" />
-                          </label>
-                          <Button className="w-fit" type="submit" variant="outline">Save assignment</Button>
-                        </form>
-                      </details>
-                    </li>
+                      </td>
+                      <td className={sheetCell}>
+                        <p className="text-sm whitespace-nowrap">
+                          {next.headline}
+                          {next.detail ? <span className="text-muted-foreground"> · {next.detail}</span> : null}
+                        </p>
+                      </td>
+                      <td className={cn(sheetCell, overdue ? "font-medium text-red-600" : "text-muted-foreground")}>{dueLabel(item.due)}</td>
+                      <td className={cn(sheetCell, item.owner ? "text-foreground" : "text-muted-foreground")}>{owner}</td>
+                      <td className={sheetCell}>
+                        <RowActions
+                          href={href}
+                          assignAction={saveReturnWorkflow.bind(null, item.id, item.revision)}
+                          deleteAction={deleteStaffReturn.bind(null, item.id, item.revision)}
+                          teammates={teammates}
+                          owner={item.owner ?? ""}
+                          due={item.due ?? ""}
+                          nextAction={item.nextAction}
+                          closed={stage === "canceled"}
+                        />
+                      </td>
+                    </ReturnRow>
                   );
                 })}
-              </ul>
+                </tbody>
+              </table>
+              </div>
+              {pageCount > 1 ? (
+                <nav className="flex items-center justify-between gap-3" aria-label="Pages">
+                  {page > 1 ? (
+                    <Link href={pageHref(filters, page - 1)} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>Previous</Link>
+                  ) : (
+                    <span className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-events-none opacity-40")}>Previous</span>
+                  )}
+                  <p className="text-sm text-muted-foreground">Page {page} of {pageCount}</p>
+                  {page < pageCount ? (
+                    <Link href={pageHref(filters, page + 1)} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>Next</Link>
+                  ) : (
+                    <span className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-events-none opacity-40")}>Next</span>
+                  )}
+                </nav>
+              ) : null}
+              </>
             )}
           </CardContent>
         </Card>
       </div>
     </div>
+  );
+}
+
+function SortHeading({ icon: Icon, label, sort, active, filters, className }: { icon: LucideIcon; label: string; sort: BoardSort | undefined; active: boolean; filters: ReturnsView; className?: string }) {
+  const next = boardHref({ ...filters, sort }, {});
+  return (
+    <RememberLink href={next.href} view={viewCookie.returns} value={next.saved} className={cn("inline-flex w-fit items-center gap-1.5 hover:text-foreground", active && "font-medium text-foreground", className)}>
+      <Icon className="size-3.5 shrink-0" aria-hidden />
+      {label}
+    </RememberLink>
   );
 }
 

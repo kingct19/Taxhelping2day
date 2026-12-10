@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { cookies } from "next/headers";
 import { CancelReturnButton } from "@/components/portal/cancel-return-button";
 import { IncomeScopeForm } from "@/components/portal/income-scope-form";
@@ -6,6 +7,7 @@ import { FinishedReturn } from "@/components/portal/finished-return";
 import { PaymentDue } from "@/components/portal/payment-due";
 import { decodeView, viewCookie } from "@/lib/view-cookie";
 import { FileReturnDialog } from "@/components/portal/file-return-dialog";
+import { Button } from "@/components/ui/button";
 import { RequirementCards } from "@/components/portal/requirement-cards";
 import { ReturnDocuments } from "@/components/portal/return-documents";
 import { ReturnList } from "@/components/portal/return-list";
@@ -15,15 +17,17 @@ import { returnDataFormReady } from "@/lib/data-wizard";
 import { intakeFormRows, type IntakePacket } from "@/lib/intake-portal";
 import { packetSigners } from "@/lib/smartdoc-prefill";
 import { currentFilingYear } from "@/lib/automations";
-import { clientProgress, deriveClientStage, documentsForReturn, requirementCards, returnTypeName, returnVersionSigned } from "@/lib/client-home";
+import { clientProgress, deriveClientStage, documentsForReturn, engagementName, requirementCards, returnVersionSigned } from "@/lib/client-home";
 import { clerkPhotosByEmail } from "@/lib/clerk-photos";
 import { documentBucket, returnBucket, returnSummary, workerFor } from "@/lib/portal-documents";
 import { requestThreads } from "@/lib/request-thread";
-import { clientMayCancel } from "@/lib/return-workflow";
-import { seasonFor } from "@/lib/season";
+import { serviceWorkDetail, serviceWorkItems, serviceWorkLabel, serviceWorkStateLabel, serviceWorkTone } from "@/lib/return-desk";
+import { clientMayCancel, engagementHasTaxReturn } from "@/lib/return-workflow";
+import { seasonFor, serviceDocumentRequests, serviceSeasonFor } from "@/lib/season";
 import { invoicePaymentUrls } from "@/lib/integrations/sync";
 import { deliveredReturn } from "@/lib/return-delivery";
 import { formatDollars } from "@/lib/return-progress";
+import { invoiceForGate } from "@/lib/types";
 import { getStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -61,7 +65,8 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
     const inYear = own.filter((item) => item.taxYear === year);
     const filings = inYear.map((item) => {
       const typeId = item.filingTypeId || item.taxpayerType;
-      const name = returnTypeName(item, catalog);
+      const taxReturn = engagementHasTaxReturn(item.services);
+      const name = engagementName(item, catalog);
       const threads = requestThreads(messages.filter((message) => message.returnId === item.id));
       const scoped = documentsForReturn(item.id, documents, messages);
       const attachmentIds = messages
@@ -76,21 +81,25 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         intake: { answered: true as const, needs: item.desk.filingNeeds },
         returnId: item.id,
       };
-      const cards = [
-        ...requirementCards({ ...shared, types: [typeId], scope: "standard" }),
-        ...requirementCards({ ...shared, types: [typeId], scope: "extras" }),
-      ];
+      const cards = taxReturn
+        ? [
+            ...requirementCards({ ...shared, types: [typeId], scope: "standard" }),
+            ...requirementCards({ ...shared, types: [typeId], scope: "extras" }),
+          ]
+        : requirementCards({ ...shared, requests: serviceDocumentRequests() });
       const bucket = returnBucket(cards);
-      const dataReady = returnDataFormReady(profile, item.desk, item.taxpayerType);
-      const season = seasonFor(
-        profile,
-        signatures,
-        scoped,
-        { answered: item.desk.intakeAnswered, needs: item.desk.filingNeeds },
-        catalog,
-        { threads, filingTypeId: typeId },
-        dataReady,
-      );
+      const dataReady = taxReturn ? returnDataFormReady(profile, item.desk, item.taxpayerType) : Boolean(item.desk.serviceSavedAt);
+      const season = taxReturn
+        ? seasonFor(
+            profile,
+            signatures,
+            scoped,
+            { answered: item.desk.intakeAnswered, needs: item.desk.filingNeeds },
+            catalog,
+            { threads, filingTypeId: typeId },
+            dataReady,
+          )
+        : serviceSeasonFor(profile, signatures, scoped, threads, Boolean(item.desk.serviceSavedAt));
       const stage = deriveClientStage({
         returnStage: item.stage,
         filings: taxFilings.filter((filing) => filing.returnId === item.id),
@@ -101,13 +110,23 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         returnStage: item.stage,
         filings: taxFilings.filter((filing) => filing.returnId === item.id),
         season,
-        invoiceStatus: invoices.find((invoice) => invoice.returnId === item.id)?.status ?? null,
+        invoiceStatus: invoiceForGate(invoices.filter((invoice) => invoice.returnId === item.id))?.status ?? null,
         signed,
+        taxReturn,
       });
       const worker = workerFor(item.owner, owners);
+      const work = serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork).map((row) => ({
+        id: row.id,
+        label: serviceWorkLabel(row.id),
+        status: serviceWorkStateLabel(row.state),
+        detail: serviceWorkDetail(row.state),
+        tone: serviceWorkTone(row.state),
+        state: row.state,
+      }));
       return {
         id: item.id,
-        heading: `${year} · ${name.label} · Form ${name.form}`,
+        heading: name.form ? `${year} · ${name.label} · Form ${name.form}` : `${year} · ${name.label}`,
+        taxReturn,
         title: `${year} ${name.label}`,
         form: name.form,
         bucket,
@@ -126,6 +145,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         dataReady,
         intakeOpen: stage === "getting_started" || stage === "sign_agreement",
         needs: item.desk.filingNeeds,
+        work,
       };
     });
     return { year, returns: filings };
@@ -136,7 +156,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const paymentUrl = sentInvoice ? (await invoicePaymentUrls([sentInvoice.returnId])).get(sentInvoice.returnId) ?? null : null;
   const delivery = selected ? deliveredReturn(messages, selected.id) : null;
   const deliveryFile = delivery?.documentId ? documents.find((document) => document.id === delivery.documentId) ?? null : null;
-  const finished = selected?.stage === "review_sign" ? (
+  const finished = selected?.taxReturn && selected.stage === "review_sign" ? (
     <FinishedReturn
       filename={deliveryFile?.filename ?? null}
       fileId={deliveryFile?.id ?? null}
@@ -160,21 +180,24 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const completeCount = selected?.complete.length ?? 0;
   const defaultTab = needCount > 0 ? "need" : reviewCount > 0 ? "review" : "complete";
   const intake = selected && selected.intakeOpen ? (
-    <IntakeForms rows={await intakeRows(selected.id, selected.taxpayerType, profile.spouseName, selected.dataReady)} />
+    <IntakeForms rows={await intakeRows(selected.id, selected.taxpayerType, profile.spouseName, selected.dataReady, !selected.taxReturn)} />
   ) : null;
 
   return (
     <div className="grid gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
-          <h1 className="font-serif text-3xl">Returns</h1>
+          <h1 className="font-serif text-3xl">Returns/Services</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            Each tax year is its own return. Sign the intake forms first. The records to upload follow the return you are filing.
+            Each year is its own file. A tax return follows the steps on that file. Any other service is shown with where the work stands.
           </p>
         </div>
-        {choiceTypes.length > 0 ? (
-          <FileReturnDialog years={choiceYears} types={choiceTypes} taken={taken} defaultYear={filingYear} />
-        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <Button nativeButton={false} className="bg-[#c6a15a]! text-white! hover:bg-[#b08d45]! dark:bg-[#c6a15a]! dark:text-white! dark:hover:bg-[#d4b56e]!" render={<Link href="/portal/services" />}>Add a service</Button>
+          {choiceTypes.length > 0 ? (
+            <FileReturnDialog years={choiceYears} types={choiceTypes} taken={taken} defaultYear={filingYear} />
+          ) : null}
+        </div>
       </header>
       {selected ? (
         <div className="grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
@@ -190,6 +213,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
               complete: item.complete.length,
               paymentDue: invoices.some((invoice) => invoice.returnId === item.id && invoice.status === "sent"),
               intake: item.intakeOpen,
+              work: item.work.map((row) => ({ label: row.label, status: row.status, tone: row.tone })),
               worker: item.worker,
             }))}
           />
@@ -208,10 +232,12 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             finished={finished}
             counts={{ need: needCount, review: reviewCount, complete: completeCount }}
             intake={intake}
+            work={selected.work}
+            taxReturn={selected.taxReturn}
             panels={{
               need: (
                 <div className="grid gap-4">
-                  {selected.individual ? <IncomeScopeForm returnId={selected.id} needs={selected.needs} /> : null}
+                  {selected.taxReturn && selected.individual ? <IncomeScopeForm returnId={selected.id} needs={selected.needs} /> : null}
                   {needCount === 0 ? (
                     <p className="text-sm text-muted-foreground">Nothing is waiting on a file.</p>
                   ) : (
@@ -233,7 +259,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
           />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">You have no open returns. File a new return to start the intake forms.</p>
+        <p className="text-sm text-muted-foreground">You have no open work. Add a service, or file a return, to start.</p>
       )}
     </div>
   );
@@ -249,10 +275,10 @@ type PacketRow = {
   signer_states: unknown;
 };
 
-async function intakeRows(returnId: string, taxpayerType: string, spouseName: string, dataReady: boolean) {
+async function intakeRows(returnId: string, taxpayerType: string, spouseName: string, dataReady: boolean, serviceOnly: boolean) {
   const db = packetDb();
-  const dataHref = `/portal/data/${returnId}`;
-  if (!db) return intakeFormRows({ dataReady, dataHref, taxpayerType, spouseName, packets: [] });
+  const dataHref = serviceOnly ? `/portal/services/${returnId}` : `/portal/data/${returnId}`;
+  if (!db) return intakeFormRows({ dataReady, dataHref, taxpayerType, spouseName, packets: [], serviceOnly });
   const [packetsResult, templatesResult, previews] = await Promise.all([
     db.from("signing_packets").select("id,template_id,template_ref,status,sign_url,sent_at,signer_states").eq("return_id", returnId),
     db.from("signing_templates").select("id,name,kind,docuseal_template_id"),
@@ -284,6 +310,7 @@ async function intakeRows(returnId: string, taxpayerType: string, spouseName: st
     dataHref,
     taxpayerType,
     spouseName,
+    serviceOnly,
     packets,
     previewForKind: (kind) => previewFor(templates.find((template) => template.kind === kind || (kind === "data" && /data form|intake/i.test(template.name)))),
   });

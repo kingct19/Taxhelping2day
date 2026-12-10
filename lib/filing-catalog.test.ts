@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseFilingCatalog } from "@/lib/filing-catalog";
+import { defaultServiceCards } from "@/lib/service-cards";
 import { scopeHousehold } from "@/lib/season";
 
 const savedIndividual = {
@@ -15,6 +16,24 @@ const savedIndividual = {
     { id: "individual-4", title: "1099s", detail: "Interest, dividends, retirement, and contract income, if any.", kind: "1099", required: false },
   ],
 };
+
+describe("service cards", () => {
+  it("fills the landing-page cards when an older catalog has none", () => {
+    const catalog = parseFilingCatalog({ types: [savedIndividual] });
+    expect(catalog.serviceCards.map((card) => card.id)).toEqual(defaultServiceCards().map((card) => card.id));
+    expect(catalog.serviceCards.find((card) => card.id === "tax_return")?.image).toBe("/photos/stock/services/tax-preparation.jpg");
+  });
+
+  it("keeps a saved title and a stored image", () => {
+    const catalog = parseFilingCatalog({
+      serviceCards: [{ id: "bookkeeping", title: "Monthly books", detail: "We keep the books.", image: "service-cards/bookkeeping.png", imageAlt: "Books" }],
+    });
+    const bookkeeping = catalog.serviceCards.find((card) => card.id === "bookkeeping");
+    expect(bookkeeping?.title).toBe("Monthly books");
+    expect(bookkeeping?.image).toBe("service-cards/bookkeeping.png");
+    expect(catalog.serviceCards.find((card) => card.id === "payroll")?.image).toBe("/photos/stock/services/businesses.jpg");
+  });
+});
 
 describe("filing type documents", () => {
   it("adds the new household documents to a saved filing type and keeps the team's wording", () => {

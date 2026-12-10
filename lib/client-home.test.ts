@@ -281,6 +281,7 @@ describe("clientActions", () => {
       id: "inv-1",
       returnId: "return-1",
       amountCents: 25000,
+      lines: [],
       status: "sent",
       instructions: "Mail a check.",
       updatedAt: "2026-03-01T00:00:00.000Z",

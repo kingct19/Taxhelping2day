@@ -26,7 +26,7 @@ export function StageChecklist({ steps, focus }: { steps: ClientStepReadiness[];
                   {mark === "done" || passed ? "✓" : mark === "blocked" ? "!" : mark === "waiting" ? <Clock /> : index + 1}
                 </StepperIndicator>
                 <span className="grid gap-0.5">
-                  <StepperLabel>{clientStageLabel(step.id)}</StepperLabel>
+                  <StepperLabel>{step.label ?? clientStageLabel(step.id)}</StepperLabel>
                   <StepperDescription className={stepDescriptionClass(mark)}>{readinessLabel(step.readiness)}</StepperDescription>
                 </span>
               </StepperTrigger>

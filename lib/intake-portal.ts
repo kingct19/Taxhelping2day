@@ -56,15 +56,16 @@ export function intakeFormRows(input: {
   spouseName: string;
   packets: IntakePacket[];
   previewForKind?: (kind: string) => string | null;
+  serviceOnly?: boolean;
 }): IntakeFormRow[] {
   const client = { taxpayerType: input.taxpayerType, spouseName: input.spouseName };
   const previewFor = input.previewForKind ?? (() => null);
   const data: IntakeFormRow = {
     id: "data",
-    title: "Data form",
+    title: input.serviceOnly ? "Services" : "Data form",
     detail: input.dataReady
-      ? "Saved for this return. Open it if something changed."
-      : "Review the answers for this return. Anything already on file is filled in.",
+      ? input.serviceOnly ? "Saved for this engagement. Open it if something changed." : "Saved for this return. Open it if something changed."
+      : input.serviceOnly ? "Choose the services for this engagement." : "Review the answers for this return. Anything already on file is filled in.",
     phase: input.dataReady ? "signed" : "needed",
     href: input.dataHref,
     external: false,
@@ -73,7 +74,9 @@ export function intakeFormRows(input: {
     signedAt: null,
     preview: previewFor("data"),
   };
-  const forms = bothPartyDocuments.filter((document) => documentApplies(document.kind, client)).map((document) => {
+  const applicable = bothPartyDocuments.filter((document) => documentApplies(document.kind, client));
+  const documents = input.serviceOnly ? applicable.filter((document) => document.kind === "engagement" || document.kind === "engagement_business") : applicable;
+  const forms = documents.map((document) => {
     const packet = latest(document.kind, input.packets);
     const preview = packet?.preview ?? previewFor(document.kind);
     if (!packet) {

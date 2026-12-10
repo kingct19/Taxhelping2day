@@ -23,7 +23,7 @@ import { DeskNotch, type NotchAction, type NotchDestination } from "@/components
 
 const staffItems: DeskItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboardIcon },
-  { href: "/returns", label: "Returns", icon: FileTextIcon },
+  { href: "/returns", label: "Returns/Services", icon: FileTextIcon },
   { href: "/inbox", label: "Inbox", icon: InboxIcon },
   { href: "/tasks", label: "Tasks", icon: ListTodoIcon },
   { href: "/contacts", label: "Contacts", icon: ContactRoundIcon },
@@ -35,14 +35,14 @@ const staffItems: DeskItem[] = [
 
 const staffSearch: DeskSearchItem[] = [
   { href: "/dashboard", label: "Dashboard", group: "Desk" },
-  { href: "/returns", label: "Returns", group: "Desk" },
+  { href: "/returns", label: "Returns/Services", group: "Desk" },
   { href: "/inbox", label: "Inbox", group: "Desk" },
   { href: "/tasks", label: "Tasks", group: "Desk" },
   { href: "/contacts", label: "Contacts", group: "Desk" },
   { href: "/smartdocs", label: "Smartdocs", group: "Desk" },
   { href: "/library", label: "Library", group: "Desk" },
   { href: "/assistant", label: "Assistant", group: "Desk" },
-  { href: "/settings/pricing", label: "Pricing", group: "Settings" },
+  { href: "/settings/pricing", label: "Price book", group: "Settings" },
   { href: "/settings/general", label: "General", group: "Settings" },
   { href: "/settings/teammates", label: "Teammates", group: "Settings" },
   { href: "/settings/security", label: "Security", group: "Settings" },
@@ -50,7 +50,7 @@ const staffSearch: DeskSearchItem[] = [
 
 const clientItems: DeskItem[] = [
   { href: "/portal", label: "Home", icon: HouseIcon },
-  { href: "/portal/documents", label: "Returns", icon: FileTextIcon },
+  { href: "/portal/documents", label: "Returns/Services", icon: FileTextIcon },
   { href: "/portal/signatures", label: "Documents", icon: FolderIcon },
   { href: "/portal/messages", label: "Messages", icon: MessageSquareIcon },
   { href: "/portal/profile", label: "Profile", icon: UserRoundIcon },

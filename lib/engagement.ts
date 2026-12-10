@@ -1,12 +1,12 @@
 import { returnDataFormReady } from "@/lib/data-wizard";
 import { intakeFormGap } from "@/lib/intake-forms";
 import type { CatalogLists, SeasonStage } from "@/lib/season";
-import { documentRequests, documentsForId, scopeHousehold } from "@/lib/season";
+import { documentRequests, documentsForId, scopeHousehold, serviceDocumentRequests } from "@/lib/season";
 import type { ReturnDesk } from "@/lib/return-desk";
 import type { TeamReturn, Workflow } from "@/lib/return-workflow";
-import { nextStage, sendBackTarget } from "@/lib/return-workflow";
+import { engagementHasTaxReturn, nextEngagementStage, sendBackTarget } from "@/lib/return-workflow";
 import type { RequestThread } from "@/lib/request-thread";
-import { isTaxpayerType, type EfileAuthorization, type FilingRecord, type Invoice, type Profile, type SignatureRecord } from "@/lib/types";
+import { isTaxpayerType, type EfileAuthorization, type FilingRecord, type Invoice, type Profile, type ServiceLine, type SignatureRecord } from "@/lib/types";
 
 export const letterPhases = ["unsigned", "sent", "opened", "signed", "declined"] as const;
 export type LetterPhase = (typeof letterPhases)[number];
@@ -37,7 +37,9 @@ export function requestsFor(
   desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">,
   catalog?: CatalogLists,
   profile?: Pick<Profile, "taxpayerType" | "spouseName">,
+  services?: readonly ServiceLine[],
 ) {
+  if (services && services.length > 0 && !services.includes("tax_return")) return serviceDocumentRequests();
   const base = desk?.intakeAnswered ? documentsForId(type, catalog) : isTaxpayerType(type) ? documentRequests(type) : [];
   return scopeHousehold(base, profile ?? (isTaxpayerType(type) ? { taxpayerType: type, spouseName: "" } : null), desk?.filingNeeds ?? []);
 }
@@ -49,8 +51,9 @@ export function intakeBlocker(
   until = "preparation",
   catalog?: CatalogLists,
   profile?: Pick<Profile, "taxpayerType" | "spouseName">,
+  services?: readonly ServiceLine[],
 ): string | null {
-  const required = requestsFor(type, desk, catalog, profile).filter((item) => item.required);
+  const required = requestsFor(type, desk, catalog, profile, services).filter((item) => item.required);
   for (const request of required) {
     const thread = threads.find((item) => isOrganizerItem(item.root.body, request.title));
     const state = thread?.latest.requestState;
@@ -61,8 +64,8 @@ export function intakeBlocker(
   return null;
 }
 
-export function missingOrganizer(type: string, threads: RequestThread[], desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">, catalog?: CatalogLists, profile?: Pick<Profile, "taxpayerType" | "spouseName">): string[] {
-  return requestsFor(type, desk, catalog, profile)
+export function missingOrganizer(type: string, threads: RequestThread[], desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">, catalog?: CatalogLists, profile?: Pick<Profile, "taxpayerType" | "spouseName">, services?: readonly ServiceLine[]): string[] {
+  return requestsFor(type, desk, catalog, profile, services)
     .filter((request) => request.required && !threads.some((thread) => isOrganizerItem(thread.root.body, request.title)))
     .map((request) => request.title);
 }
@@ -77,16 +80,28 @@ export function advanceBlocker(input: GateInput): string | null {
       if (!profile.name.trim() || !profile.address.trim() || !profile.taxIdLast4) {
         return "The profile needs a name, address, and the last four of the tax ID.";
       }
-      if (!workflow.services.includes("tax_return")) return "Select tax return before collecting documents.";
+      if (workflow.services.length === 0) return "Choose at least one service before collecting documents.";
+      if (!engagementHasTaxReturn(workflow.services)) {
+        if (!workflow.desk.serviceSavedAt) return "Save the service details before collecting documents.";
+        return null;
+      }
       if (!workflow.desk.intakeAnswered) return "Choose the filing type before collecting documents.";
       return null;
     case "documents": {
-      const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, "preparation", input.catalog, profile);
+      const serviceOnly = !engagementHasTaxReturn(workflow.services);
+      const until = serviceOnly ? "the work begins" : "preparation";
+      const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, until, input.catalog, profile, workflow.services);
       if (intake) return intake;
-      const forms = intakeFormGap(profile, signatures, input.letter, returnDataFormReady(profile, workflow.desk, workflow.taxpayerType));
-      if (forms) return forms;
+      if (!serviceOnly) {
+        const forms = intakeFormGap(profile, signatures, input.letter, returnDataFormReady(profile, workflow.desk, workflow.taxpayerType));
+        if (forms) return forms;
+      } else if (!signatures.some((item) => item.kind === "engagement") && input.letter !== "signed") {
+        return "Finish the engagement letter before the work begins.";
+      }
       if (!invoice || (invoice.status !== "paid" && invoice.status !== "waived")) {
-        return "The invoice has to be paid, or waived, before preparation.";
+        return serviceOnly
+          ? "The invoice has to be paid, or waived, before the work begins."
+          : "The invoice has to be paid, or waived, before preparation.";
       }
       return null;
     }
@@ -114,7 +129,7 @@ export function advanceBlocker(input: GateInput): string | null {
       }
       return null;
     case "renewal":
-      return nextStage(workflow.stage) ? null : "Open the next tax year from this file.";
+      return nextEngagementStage(workflow.stage, workflow.services) ? null : engagementHasTaxReturn(workflow.services) ? "Open the next tax year from this file." : "Open the next year from this file.";
     case "canceled":
       return "The client cancelled this return.";
     default: {

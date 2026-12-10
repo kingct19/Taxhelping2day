@@ -141,7 +141,7 @@ function owedThreads(threads: RequestThread[], owes: (state: NonNullable<Request
 }
 
 export function deriveStage(current: Workflow, threads: RequestThread[]): Pick<Workflow, "waitingOn" | "nextAction"> {
-  if (current.stage === "canceled") return { waitingOn: null, nextAction: "Client cancelled this return." };
+  if (current.stage === "canceled") return { waitingOn: null, nextAction: "This file is canceled." };
   const active = threads.filter((thread) => {
     const state = thread.latest.requestState;
     return state !== "accepted" && state !== "waived" && state != null;
@@ -200,7 +200,7 @@ export function staffNext(input: {
   returnVersion: number;
 }): NextStep {
   if (input.stage === "canceled") {
-    return { headline: "Client cancelled this return", detail: "", action: null, href: null, urgency: 9 };
+    return { headline: "This file is canceled", detail: "", action: null, href: null, urgency: 9 };
   }
   const review = owedThreads(input.threads, staffOwes)[0];
   if (review?.latest.requestState) {
@@ -265,7 +265,7 @@ function stageFallback(stage: Stage, name: string): string {
     case "renewal":
       return `Carry ${name} into next year`;
     case "canceled":
-      return `Client cancelled this return`;
+      return `This file is canceled`;
     default: {
       const exhaustive: never = stage;
       return exhaustive;

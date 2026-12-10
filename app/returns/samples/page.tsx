@@ -29,8 +29,8 @@ export default async function SampleClientsPage() {
       <div className="mb-6 grid gap-3">
         <SubpageNav
           backHref="/returns"
-          backLabel="Back to returns"
-          crumbs={[{ href: "/returns", label: "Returns" }, { label: "Sample clients" }]}
+          backLabel="Back to returns/services"
+          crumbs={[{ href: "/returns", label: "Returns/Services" }, { label: "Sample clients" }]}
         />
         <div>
           <h1 className="text-2xl font-semibold">Sample clients</h1>

@@ -29,6 +29,9 @@ export function RememberForm({
   return (
     <form
       {...props}
+      onChange={(event) => {
+        if (event.target instanceof HTMLSelectElement) event.currentTarget.requestSubmit();
+      }}
       onSubmit={(event) => {
         const data = new FormData(event.currentTarget);
         const value: Record<string, string> = {};

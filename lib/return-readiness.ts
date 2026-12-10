@@ -111,8 +111,8 @@ function openIssues(issues: DeskIssue[], area: DeskIssue["area"], blockingOnly: 
 export function getDocumentReadiness(input: GateInput): { readiness: Readiness; detail: string } {
   const { workflow, threads } = input;
   const filingTypeId = workflow.filingTypeId || workflow.taxpayerType;
-  const requiredTitles = new Set(requestsFor(filingTypeId, workflow.desk, input.catalog, input.profile).filter((item) => item.required).map((item) => item.title));
-  const gaps = missingOrganizer(filingTypeId, threads, workflow.desk, input.catalog, input.profile);
+  const requiredTitles = new Set(requestsFor(filingTypeId, workflow.desk, input.catalog, input.profile, workflow.services).filter((item) => item.required).map((item) => item.title));
+  const gaps = missingOrganizer(filingTypeId, threads, workflow.desk, input.catalog, input.profile, workflow.services);
   const relevant = threads.filter((thread) => {
     const state = thread.latest.requestState;
     if (!state) return false;

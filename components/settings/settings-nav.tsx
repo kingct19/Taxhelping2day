@@ -44,7 +44,7 @@ const groups: { title: string; items: { href: string; label: string; icon: Lucid
     title: "Data",
     items: [
       { href: "/settings/filings", label: "Filing types", icon: FolderIcon },
-      { href: "/settings/pricing", label: "Pricing", icon: ReceiptIcon },
+      { href: "/settings/pricing", label: "Price book", icon: ReceiptIcon },
       { href: "/settings/tags", label: "Tags", icon: TagIcon },
     ],
   },

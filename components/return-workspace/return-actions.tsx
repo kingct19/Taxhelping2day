@@ -25,7 +25,8 @@ import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
 import { saveEngagementFacts } from "@/lib/actions";
 import { returnFieldClass } from "@/lib/return-progress";
 import { serviceLabel, sourceLabel } from "@/lib/return-workflow";
-import { leadSources, serviceLines, type InvoiceStatus, type LeadSource, type ServiceLine } from "@/lib/types";
+import type { ServiceChoices } from "@/lib/return-desk";
+import { leadSources, serviceLines, type Invoice, type LeadSource, type ServiceLine } from "@/lib/types";
 
 type Person = { id: string; name: string };
 type FormAction = (data: FormData) => Promise<void>;
@@ -48,6 +49,7 @@ export function ReturnActions({
   revision,
   source,
   services,
+  serviceChoices,
   invoice,
   quickBooks = false,
   quickBooksHref = null,
@@ -70,7 +72,8 @@ export function ReturnActions({
   revision: number;
   source: LeadSource;
   services: ServiceLine[];
-  invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
+  serviceChoices: ServiceChoices;
+  invoice: Invoice | null;
   quickBooks?: boolean;
   quickBooksHref?: string | null;
   canSendInvoice?: boolean;
@@ -81,6 +84,7 @@ export function ReturnActions({
   const [yearOpen, setYearOpen] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [pickedServices, setPickedServices] = useState<ServiceLine[]>(services);
 
   return (
     <>
@@ -207,11 +211,39 @@ export function ReturnActions({
               <legend className="sr-only">Services</legend>
               {serviceLines.map((line) => (
                 <label key={line} className="flex items-center gap-1.5">
-                  <input type="checkbox" name="services" value={line} defaultChecked={services.includes(line)} />
+                  <input
+                    type="checkbox"
+                    name="services"
+                    value={line}
+                    checked={pickedServices.includes(line)}
+                    onChange={(event) => {
+                      const on = event.target.checked;
+                      setPickedServices((current) => {
+                        const next = on ? [...current, line] : current.filter((item) => item !== line);
+                        return serviceLines.filter((item) => next.includes(item));
+                      });
+                    }}
+                  />
                   {serviceLabel(line)}
                 </label>
               ))}
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="audit" value="yes" defaultChecked={serviceChoices.auditRequested} />
+                Audit representation, billed by the hour
+              </label>
             </fieldset>
+            {pickedServices.includes("bookkeeping") ? (
+              <label className="grid gap-1">
+                Bookkeeping months
+                <Input name="bookkeepingMonths" type="number" min={1} max={12} required defaultValue={serviceChoices.bookkeepingMonths} />
+              </label>
+            ) : null}
+            {pickedServices.includes("payroll") ? (
+              <label className="grid gap-1">
+                W-2 and 1099 forms
+                <Input name="payrollForms" type="number" min={1} max={500} required defaultValue={serviceChoices.payrollForms > 0 ? serviceChoices.payrollForms : ""} />
+              </label>
+            ) : null}
             <Button type="submit" variant="outline" size="sm" className="w-fit">Save services</Button>
           </form>
         </DialogContent>

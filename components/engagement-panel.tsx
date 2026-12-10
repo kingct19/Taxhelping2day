@@ -1,7 +1,7 @@
 import { FilingTypeForm } from "@/components/portal/filing-needs-form";
 import { advanceEngagement, openNextYear, saveEngagementFacts, saveInvoiceRecord, sendBackEngagement, sendOrganizer } from "@/lib/actions";
 import { advanceBlocker, missingOrganizer, sendBackBlocker } from "@/lib/engagement";
-import { nextStage, sendBackTarget, serviceLabel, sourceLabel, stageOrder, stages, type TeamReturn } from "@/lib/return-workflow";
+import { nextEngagementStage, sendBackTarget, serviceLabel, sourceLabel, stageOrder, stages, type TeamReturn } from "@/lib/return-workflow";
 import type { RequestThread } from "@/lib/request-thread";
 import { filingTypesOf, invoiceStatuses, leadSources, serviceLines, type EfileAuthorization, type FilingRecord, type Invoice, type InvoiceStatus, type Profile, type SignatureRecord } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,7 @@ export function EngagementPanel({
   invoice: Invoice | null;
   filings: FilingRecord[];
 }) {
-  const upcoming = nextStage(item.stage);
+  const upcoming = nextEngagementStage(item.stage, item.services);
   const reviewNote = item.stage === "review" ? "Reviewed." : "";
   const blocker = advanceBlocker({ workflow: item, profile, signatures, threads, authorizations, invoice, filings, note: reviewNote });
   const back = sendBackTarget(item.stage);
@@ -98,6 +98,18 @@ export function EngagementPanel({
               {serviceLabel(line)}
             </label>
           ))}
+          <label className="grid gap-1">
+            Bookkeeping months
+            <Input name="bookkeepingMonths" type="number" min={1} max={12} defaultValue={item.desk.serviceChoices.bookkeepingMonths} />
+          </label>
+          <label className="grid gap-1">
+            W-2 and 1099 forms
+            <Input name="payrollForms" type="number" min={0} max={500} defaultValue={item.desk.serviceChoices.payrollForms} />
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="audit" value="yes" defaultChecked={item.desk.serviceChoices.auditRequested} />
+            Audit representation, billed by the hour
+          </label>
         </fieldset>
         <Button className="w-fit" type="submit" variant="outline" size="sm">Save services</Button>
       </form>

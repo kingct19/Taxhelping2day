@@ -38,14 +38,56 @@ export type ServiceLine = (typeof serviceLines)[number];
 export const invoiceStatuses = ["draft", "sent", "paid", "waived"] as const;
 export type InvoiceStatus = (typeof invoiceStatuses)[number];
 
+export const quoteLineSources = ["calculated", "staff"] as const;
+export type QuoteLineSource = (typeof quoteLineSources)[number];
+
+export type QuoteLine = {
+  key: string;
+  label: string;
+  quantity: number;
+  unitCents: number;
+  amountCents: number;
+  source: QuoteLineSource;
+  needsPrice: boolean;
+};
+
+export function parseQuoteLines(value: unknown): QuoteLine[] {
+  if (!Array.isArray(value)) return [];
+  const lines: QuoteLine[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Partial<QuoteLine>;
+    if (typeof row.key !== "string" || typeof row.label !== "string") continue;
+    if (typeof row.quantity !== "number" || typeof row.unitCents !== "number" || typeof row.amountCents !== "number") continue;
+    if (row.source !== "calculated" && row.source !== "staff") continue;
+    lines.push({
+      key: row.key.slice(0, 40),
+      label: row.label.slice(0, 120),
+      quantity: Math.min(1000, Math.max(0, Math.floor(row.quantity))),
+      unitCents: Math.min(100_000_000, Math.max(0, Math.floor(row.unitCents))),
+      amountCents: Math.min(100_000_000, Math.max(0, Math.floor(row.amountCents))),
+      source: row.source,
+      needsPrice: row.needsPrice === true,
+    });
+  }
+  return lines.slice(0, 40);
+}
+
 export type Invoice = {
   id: string;
   returnId: string;
   amountCents: number;
   status: InvoiceStatus;
   instructions: string;
+  lines: QuoteLine[];
   updatedAt: string;
 };
+
+export function invoiceForGate(rows: Invoice[]): Invoice | null {
+  const open = rows.find((item) => item.status !== "paid" && item.status !== "waived");
+  if (open) return open;
+  return rows.find((item) => item.status === "paid" || item.status === "waived") ?? null;
+}
 
 export type FilingRecord = {
   id: string;

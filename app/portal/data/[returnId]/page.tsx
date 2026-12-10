@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DataWizard } from "@/components/portal/data-wizard";
+import { saveReturnData } from "@/lib/actions";
 import { requireProfile } from "@/lib/auth";
 import { clientIntake, filingStatusLabel } from "@/lib/client-intake";
 import { returnTypeName } from "@/lib/client-home";
@@ -42,10 +43,11 @@ export default async function ReturnDataFormPage({ params }: { params: Promise<{
         <p className="text-sm text-muted-foreground">{item.taxYear} {name.label}. This form belongs to this return.</p>
       </header>
       <DataWizard
+        action={saveReturnData}
         returnId={item.id}
+        cancelHref={`/portal/documents?return=${item.id}`}
         steps={steps}
         intake={intake}
-        returning={returning}
         individual={individual}
         name={profile.name}
         phone={profile.phone}
@@ -57,6 +59,11 @@ export default async function ReturnDataFormPage({ params }: { params: Promise<{
         taxIdLast4={profile.taxIdLast4}
         taxIdLabel={individual ? "Social Security number" : "EIN"}
         summary={summary.length ? summary : ["Nothing is on file yet."]}
+        intro={returning || intake.dob || intake.filingStatus || intake.legalName
+          ? "Answers already on file are filled in. Change only what is different for this return."
+          : "These answers are saved on this return. A number left blank keeps the last four digits already on file."}
+        reviewTitle="Save this return"
+        reviewDetail="Use Back to change an answer, then save. This writes the data form for this return only."
       />
     </div>
   );

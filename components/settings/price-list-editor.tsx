@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { saveFilingCatalog } from "@/lib/actions";
+import { clearServiceCardImage, saveFilingCatalog, saveServiceCardImage } from "@/lib/actions";
+import { ServiceOfferCard } from "@/components/portal/service-offer-card";
 import type { FeeSchedule } from "@/lib/fee-schedule";
 import type { FilingCatalog } from "@/lib/filing-catalog";
+import { serviceCardImageSrc, serviceCardPrice, type ServiceCard } from "@/lib/service-cards";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -43,6 +45,14 @@ const groups: { title: string; note?: string; rows: { key: keyof FeeSchedule; la
     ],
   },
   {
+    title: "Year-round services",
+    note: "A bookkeeping quote starts at the low monthly rate. Tax planning and quarterly estimates are flat fees.",
+    rows: [
+      { key: "planning", label: "Tax planning" },
+      { key: "quarterlyEstimates", label: "Quarterly estimates" },
+    ],
+  },
+  {
     title: "Other charges",
     rows: [
       { key: "lateFee", label: "Late fee", hint: "After 30 days" },
@@ -73,10 +83,14 @@ function toCents(raw: string): number | null {
 export function PriceListEditor({ catalog }: { catalog: FilingCatalog }) {
   const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(groups.flatMap((group) => group.rows.map((row) => [row.key, dollars(catalog.rates[row.key])]))));
   const [baseline, setBaseline] = useState(text);
+  const [cards, setCards] = useState<ServiceCard[]>(catalog.serviceCards);
+  const [cardBaseline, setCardBaseline] = useState(catalog.serviceCards);
   const [error, setError] = useState<string | null>(null);
+  const [imageNotice, setImageNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
-  const dirty = JSON.stringify(text) !== JSON.stringify(baseline);
+  const [imagePending, setImagePending] = useState<string | null>(null);
+  const dirty = JSON.stringify(text) !== JSON.stringify(baseline) || JSON.stringify(cards) !== JSON.stringify(cardBaseline);
   const rates = { ...catalog.rates };
   for (const group of groups) {
     for (const row of group.rows) {
@@ -93,12 +107,50 @@ export function PriceListEditor({ catalog }: { catalog: FilingCatalog }) {
       return;
     }
     const data = new FormData();
-    data.set("catalog", JSON.stringify({ types: catalog.types, rates }));
+    data.set("catalog", JSON.stringify({ types: catalog.types, rates, serviceCards: cards }));
     startTransition(async () => {
       const result = await saveFilingCatalog({ error: null }, data);
       setError(result.error);
       setSaved(result.error === null);
-      if (result.error === null) setBaseline(text);
+      if (result.error === null) {
+        setBaseline(text);
+        setCardBaseline(cards);
+      }
+    });
+  }
+
+  function rememberImage(id: ServiceCard["id"], image: string, imageAlt?: string) {
+    const apply = (current: ServiceCard[]) => current.map((card) => (card.id === id ? { ...card, image, imageAlt: imageAlt ?? card.imageAlt } : card));
+    setCards(apply);
+    setCardBaseline(apply);
+  }
+
+  function replaceImage(id: ServiceCard["id"], data: FormData, form: HTMLFormElement) {
+    setImageNotice(null);
+    setImagePending(id);
+    startTransition(async () => {
+      const result = await saveServiceCardImage(id, data);
+      setImagePending(null);
+      if (result.error || !result.image) {
+        setImageNotice(result.error ?? "Could not save that image.");
+        return;
+      }
+      rememberImage(id, result.image);
+      form.reset();
+    });
+  }
+
+  function useStockPhoto(id: ServiceCard["id"]) {
+    setImageNotice(null);
+    setImagePending(id);
+    startTransition(async () => {
+      const result = await clearServiceCardImage(id);
+      setImagePending(null);
+      if (result.error || !result.image || !result.imageAlt) {
+        setImageNotice(result.error ?? "Could not restore that photo.");
+        return;
+      }
+      rememberImage(id, result.image, result.imageAlt);
     });
   }
 
@@ -113,8 +165,65 @@ export function PriceListEditor({ catalog }: { catalog: FilingCatalog }) {
           {!error && !dirty && saved ? "Saved. The next estimate uses these prices." : null}
           {!error && !dirty && !saved ? <>A joint return with one schedule and one state return is <span className="font-medium text-foreground">{money(example)}</span>.</> : null}
         </p>
-        <Button type="button" onClick={save} disabled={pending || !dirty}>{pending ? "Saving" : "Save prices"}</Button>
+        <Button type="button" onClick={save} disabled={pending || !dirty}>{pending && !imagePending ? "Saving" : "Save"}</Button>
       </div>
+      <section className="grid gap-3">
+        <div>
+          <h2 className="text-sm font-medium">Services</h2>
+          <p className="text-sm text-muted-foreground">These cards are what a client sees when they add a service. The price comes from the rates below.</p>
+          {imageNotice ? <p role="alert" className="text-sm text-destructive">{imageNotice}</p> : null}
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          {cards.map((card) => (
+            <div key={card.id} className="grid gap-3">
+              <ServiceOfferCard
+                title={card.title}
+                detail={card.detail}
+                imageSrc={serviceCardImageSrc(card)}
+                imageAlt={card.imageAlt}
+                price={serviceCardPrice(card.id, rates)}
+              />
+              <label className="grid gap-1 text-sm">
+                Title
+                <Input
+                  value={card.title}
+                  maxLength={80}
+                  onChange={(event) => {
+                    setSaved(false);
+                    setCards((current) => current.map((item) => (item.id === card.id ? { ...item, title: event.target.value } : item)));
+                  }}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                Detail
+                <textarea
+                  value={card.detail}
+                  maxLength={240}
+                  rows={3}
+                  className="rounded-lg border border-input bg-white px-3 py-2 text-sm"
+                  onChange={(event) => {
+                    setSaved(false);
+                    setCards((current) => current.map((item) => (item.id === card.id ? { ...item, detail: event.target.value } : item)));
+                  }}
+                />
+              </label>
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  replaceImage(card.id, new FormData(event.currentTarget), event.currentTarget);
+                }}
+              >
+                <input type="file" name="image" accept="image/jpeg,image/png,image/webp" required className="text-sm" />
+                <Button type="submit" variant="outline" disabled={imagePending === card.id}>{imagePending === card.id ? "Saving" : "Replace image"}</Button>
+              </form>
+              {card.image.startsWith("/photos/") ? null : (
+                <Button type="button" variant="ghost" disabled={imagePending === card.id} onClick={() => useStockPhoto(card.id)}>Use the stock photo</Button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
       {groups.map((group) => (
         <section key={group.title} className="grid gap-2">
           <div>

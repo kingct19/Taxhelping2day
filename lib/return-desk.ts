@@ -1,6 +1,6 @@
 import { publicIntake, type ClientIntake } from "@/lib/client-intake";
 import { isFilingNeed, type FilingNeed } from "@/lib/filing-needs";
-import type { TaxpayerType } from "@/lib/types";
+import { isServiceLine, type ServiceLine, type TaxpayerType } from "@/lib/types";
 
 export type DeskCheck = { done: boolean; at: string | null };
 
@@ -35,7 +35,128 @@ export type ReturnDesk = {
   reviewPass: number;
   dataForm: ClientIntake | null;
   dataFormSavedAt: string | null;
+  serviceChoices: ServiceChoices;
+  serviceSavedAt: string | null;
+  serviceWork: ServiceWork;
+  letterServices: ServiceLine[] | null;
 };
+
+export type ServiceChoices = {
+  bookkeepingMonths: number;
+  payrollForms: number;
+  auditRequested: boolean;
+};
+
+export function emptyServiceChoices(): ServiceChoices {
+  return { bookkeepingMonths: 12, payrollForms: 0, auditRequested: false };
+}
+
+export const serviceWorkIds = ["bookkeeping", "payroll", "estimates", "planning", "audit"] as const;
+export type ServiceWorkId = (typeof serviceWorkIds)[number];
+export const serviceWorkStates = ["todo", "doing", "done"] as const;
+export type ServiceWorkState = (typeof serviceWorkStates)[number];
+export type ServiceWork = Partial<Record<ServiceWorkId, ServiceWorkState>>;
+
+export function isServiceWorkId(value: string): value is ServiceWorkId {
+  return serviceWorkIds.some((id) => id === value);
+}
+
+export function isServiceWorkState(value: string): value is ServiceWorkState {
+  return serviceWorkStates.some((state) => state === value);
+}
+
+export function serviceWorkLabel(id: ServiceWorkId): string {
+  switch (id) {
+    case "bookkeeping":
+      return "Bookkeeping";
+    case "payroll":
+      return "Payroll";
+    case "estimates":
+      return "Quarterly estimates";
+    case "planning":
+      return "Tax planning";
+    case "audit":
+      return "Audit representation";
+    default: {
+      const exhaustive: never = id;
+      return exhaustive;
+    }
+  }
+}
+
+export function serviceWorkStateLabel(state: ServiceWorkState): string {
+  switch (state) {
+    case "todo":
+      return "Not started";
+    case "doing":
+      return "In progress";
+    case "done":
+      return "Finished";
+    default: {
+      const exhaustive: never = state;
+      return exhaustive;
+    }
+  }
+}
+
+export function serviceWorkDetail(state: ServiceWorkState): string {
+  switch (state) {
+    case "todo":
+      return "The firm has this service and has not started the work.";
+    case "doing":
+      return "The firm is working on this now.";
+    case "done":
+      return "This service is finished for the year.";
+    default: {
+      const exhaustive: never = state;
+      return exhaustive;
+    }
+  }
+}
+
+export function serviceWorkTone(state: ServiceWorkState): "neutral" | "progress" | "success" {
+  switch (state) {
+    case "todo":
+      return "neutral";
+    case "doing":
+      return "progress";
+    case "done":
+      return "success";
+    default: {
+      const exhaustive: never = state;
+      return exhaustive;
+    }
+  }
+}
+
+export function serviceWorkItems(
+  services: readonly ServiceLine[],
+  choices: ServiceChoices,
+  stored: ServiceWork,
+): { id: ServiceWorkId; state: ServiceWorkState }[] {
+  const items: { id: ServiceWorkId; state: ServiceWorkState }[] = [];
+  for (const id of serviceWorkIds) {
+    if (id === "audit") {
+      if (!choices.auditRequested) continue;
+      items.push({ id, state: stored.audit ?? "todo" });
+      continue;
+    }
+    if (!services.includes(id)) continue;
+    items.push({ id, state: stored[id] ?? "todo" });
+  }
+  return items;
+}
+
+export function mergeServiceWork(
+  services: readonly ServiceLine[],
+  choices: ServiceChoices,
+  stored: ServiceWork,
+  reset = false,
+): ServiceWork {
+  const next: ServiceWork = {};
+  for (const item of serviceWorkItems(services, choices, reset ? {} : stored)) next[item.id] = item.state;
+  return next;
+}
 
 export const federalDirections = ["refund", "due"] as const;
 export type FederalDirection = (typeof federalDirections)[number];
@@ -60,6 +181,10 @@ export function emptyDesk(): ReturnDesk {
     reviewPass: 1,
     dataForm: null,
     dataFormSavedAt: null,
+    serviceChoices: emptyServiceChoices(),
+    serviceSavedAt: null,
+    serviceWork: {},
+    letterServices: null,
   };
 }
 
@@ -215,7 +340,40 @@ export function parseDesk(value: unknown): ReturnDesk {
     reviewPass: reviewPass(row.reviewPass),
     dataForm: row.dataForm && typeof row.dataForm === "object" ? publicIntake(row.dataForm) : null,
     dataFormSavedAt: typeof row.dataFormSavedAt === "string" ? row.dataFormSavedAt.slice(0, 40) : null,
+    serviceChoices: serviceChoices(row.serviceChoices),
+    serviceSavedAt: typeof row.serviceSavedAt === "string" ? row.serviceSavedAt.slice(0, 40) : null,
+    serviceWork: serviceWork(row.serviceWork),
+    letterServices: letterServices(row.letterServices),
   };
+}
+
+function serviceWork(value: unknown): ServiceWork {
+  if (!value || typeof value !== "object") return {};
+  const row = value as Record<string, unknown>;
+  const next: ServiceWork = {};
+  for (const id of serviceWorkIds) {
+    const raw = row[id];
+    if (typeof raw === "string" && isServiceWorkState(raw)) next[id] = raw;
+  }
+  return next;
+}
+
+function serviceChoices(value: unknown): ServiceChoices {
+  const blank = emptyServiceChoices();
+  if (!value || typeof value !== "object") return blank;
+  const row = value as Partial<ServiceChoices>;
+  const months = row.bookkeepingMonths;
+  const forms = row.payrollForms;
+  return {
+    bookkeepingMonths: typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= 12 ? months : blank.bookkeepingMonths,
+    payrollForms: typeof forms === "number" && Number.isInteger(forms) && forms >= 0 && forms <= 500 ? forms : blank.payrollForms,
+    auditRequested: row.auditRequested === true,
+  };
+}
+
+function letterServices(value: unknown): ServiceLine[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((item): item is ServiceLine => typeof item === "string" && isServiceLine(item));
 }
 
 function reviewPass(value: unknown): number {

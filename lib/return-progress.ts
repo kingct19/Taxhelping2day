@@ -1,7 +1,7 @@
 import { advanceBlocker, sendBackBlocker, type GateInput } from "@/lib/engagement";
 import { filingPlace } from "@/lib/next-action";
 import { clientOwes, staffOwes } from "@/lib/request-thread";
-import { nextStage, sendBackTarget, stageIndex, stages, type Stage } from "@/lib/return-workflow";
+import { nextEngagementStage, sendBackTarget, stageIndex, stages, type Stage } from "@/lib/return-workflow";
 import type { Message } from "@/lib/types";
 
 export const returnTabs = ["overview", "forms", "documents", "preparation", "review", "filing", "activity"] as const;
@@ -70,7 +70,7 @@ export function blockerLines(input: GateInput): string[] {
 
 export function advanceOffer(input: GateInput): { label: string; needsNote: boolean } | null {
   const stage = input.workflow.stage;
-  const upcoming = nextStage(stage);
+  const upcoming = nextEngagementStage(stage, input.workflow.services);
   if (!upcoming || stage === "renewal") return null;
   const probe = advanceBlocker({ ...input, note: stage === "review" ? "Reviewed." : "" });
   if (probe) return null;

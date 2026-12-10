@@ -12,7 +12,7 @@ import { ReturnProgress } from "@/components/return-workspace/return-progress";
 import { ReturnTabs } from "@/components/return-workspace/return-tabs";
 import { ReviewTab } from "@/components/return-workspace/review-tab";
 import { SubpageNav } from "@/components/subpage-nav";
-import { advanceEngagement, openNextYear, saveReturnWorkflow, sendBackEngagement } from "@/lib/actions";
+import { advanceEngagement, openNextYear, saveReturnWorkflow, sendBackEngagement, setServiceWork } from "@/lib/actions";
 import { retryIntegrationPushes } from "@/lib/integration-actions";
 import { requireProfile } from "@/lib/auth";
 import { clerkDirectoryByEmail, shownAvatar } from "@/lib/clerk-photos";
@@ -20,6 +20,7 @@ import { refreshOpenPackets } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
 import { missingOrganizer, type GateInput } from "@/lib/engagement";
 import { requestThreads } from "@/lib/request-thread";
+import { serviceWorkItems, serviceWorkLabel } from "@/lib/return-desk";
 import { documentEntries } from "@/lib/return-documents";
 import { deliveredReturn } from "@/lib/return-delivery";
 import { advanceOffer, blockerLines, isReturnTab, sendBackOffer, type ReturnTab } from "@/lib/return-progress";
@@ -134,8 +135,8 @@ export default async function ReviewPage({
     <main className="mx-auto grid w-full max-w-6xl content-start gap-4 overflow-auto px-4 py-4 md:px-6">
       <SubpageNav
         backHref="/returns"
-        backLabel="Back to returns"
-        crumbs={[{ href: "/returns", label: "Returns" }, { label: `${item.taxYear} ${taxpayerTypeLabel(item.taxpayerType)}` }]}
+        backLabel="Back to returns/services"
+        crumbs={[{ href: "/returns", label: "Returns/Services" }, { label: `${item.taxYear} ${taxpayerTypeLabel(item.taxpayerType)}` }]}
       />
       {query.conflict ? (
         <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -162,17 +163,20 @@ export default async function ReviewPage({
         contactHref={`/contacts/${profileId}`}
         teammates={teammates}
         ownerId={item.owner ?? ""}
-        nextAction={stage === "canceled" ? "Client cancelled this return." : item.nextAction}
+        nextAction={stage === "canceled" ? "This file is canceled." : item.nextAction}
         readiness={workflowState.overall}
         profileId={profileId}
         returnId={returnId}
         revision={item.revision}
         source={item.source}
         services={item.services}
+        serviceChoices={item.desk.serviceChoices}
         invoice={invoice}
         quickBooks={booksConnected}
         quickBooksHref={quickBooksHref}
         canSendInvoice={booksConnected && staff.staffRank === "owner"}
+        work={serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork).map((row) => ({ id: row.id, label: serviceWorkLabel(row.id), state: row.state }))}
+        workAction={setServiceWork.bind(null, item.id, item.revision)}
       />
       {alerts.length > 0 ? (
         <form action={retryIntegrationPushes} className="grid gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">

@@ -6,17 +6,18 @@ import { DataFormFields } from "@/components/portal/data-form-fields";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { saveReturnData, type DataFormSaveState } from "@/lib/actions";
+import { type DataFormSaveState } from "@/lib/actions";
 import { filingStatusLabel, type ClientIntake } from "@/lib/client-intake";
 import { dataWizardTitle, type DataWizardStep } from "@/lib/data-wizard";
 
 const initialState: DataFormSaveState = { error: null };
 
 export function DataWizard({
-  returnId,
+  action,
+  returnId = null,
+  cancelHref = null,
   steps,
   intake,
-  returning,
   individual,
   name,
   phone,
@@ -28,11 +29,15 @@ export function DataWizard({
   taxIdLast4,
   taxIdLabel,
   summary,
+  intro,
+  reviewTitle,
+  reviewDetail,
 }: {
-  returnId: string;
+  action: (state: DataFormSaveState, formData: FormData) => Promise<DataFormSaveState>;
+  returnId?: string | null;
+  cancelHref?: string | null;
   steps: DataWizardStep[];
   intake: ClientIntake;
-  returning: boolean;
   individual: boolean;
   name: string;
   phone: string;
@@ -44,15 +49,18 @@ export function DataWizard({
   taxIdLast4: string | null;
   taxIdLabel: string;
   summary: string[];
+  intro: string;
+  reviewTitle: string;
+  reviewDetail: string;
 }) {
   const [step, setStep] = useState(0);
-  const [formState, formAction, pending] = useActionState(saveReturnData, initialState);
+  const [formState, formAction, pending] = useActionState(action, initialState);
   const current = steps[step] ?? steps[0];
   const last = step >= steps.length - 1;
 
   return (
     <form action={formAction} className="grid gap-6">
-      <input type="hidden" name="returnId" value={returnId} />
+      {returnId ? <input type="hidden" name="returnId" value={returnId} /> : null}
       <ol className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
         {steps.map((id, index) => (
           <li key={id} className={index === step ? "font-medium" : "text-muted-foreground"}>
@@ -61,11 +69,7 @@ export function DataWizard({
         ))}
       </ol>
       {formState.error ? <p role="alert" className="text-sm text-destructive">{formState.error}</p> : null}
-      <p className="text-sm text-muted-foreground">
-        {returning || intake.dob || intake.filingStatus || intake.legalName
-          ? "Answers already on file are filled in. Change only what is different for this return."
-          : "These answers are saved on this return. A number left blank keeps the last four digits already on file."}
-      </p>
+      <p className="text-sm text-muted-foreground">{intro}</p>
       {steps.map((id, index) => (
         <div key={id} hidden={index !== step} className="grid gap-6">
           {id === "you" ? (
@@ -125,10 +129,10 @@ export function DataWizard({
           {id === "business" ? <DataFormFields intake={intake} parts={["business", "owners"]} /> : null}
           {id === "review" ? (
             <FieldSet className="rounded-lg border border-border px-3 py-3">
-              <FieldLegend>Save this return</FieldLegend>
+              <FieldLegend>{reviewTitle}</FieldLegend>
               <FieldDescription>
                 {intake.filingStatus ? `Filing status on file: ${filingStatusLabel(intake.filingStatus)}. ` : ""}
-                Use Back to change an answer, then save. This writes the data form for this return only.
+                {reviewDetail}
               </FieldDescription>
               <ul className="grid gap-1 text-sm">
                 {summary.map((line) => <li key={line}>{line}</li>)}
@@ -144,7 +148,7 @@ export function DataWizard({
         ) : (
           <Button type="button" onClick={() => setStep((value) => Math.min(steps.length - 1, value + 1))}>Next</Button>
         )}
-        <Button nativeButton={false} variant="ghost" render={<Link href={`/portal/documents?return=${returnId}`} />}>Cancel</Button>
+        {cancelHref ? <Button nativeButton={false} variant="ghost" render={<Link href={cancelHref} />}>Cancel</Button> : null}
       </div>
       {current ? <p className="sr-only">Step {step + 1} of {steps.length}: {dataWizardTitle(current)}</p> : null}
     </form>

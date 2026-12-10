@@ -5,7 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { saveInvoiceRecord } from "@/lib/actions";
 import { approveAndSendInvoice } from "@/lib/integration-actions";
 import { formatDollars, returnFieldClass } from "@/lib/return-progress";
-import { invoiceStatuses, type InvoiceStatus } from "@/lib/types";
+import { invoiceStatuses, type InvoiceStatus, type QuoteLine } from "@/lib/types";
 
 function invoiceStatusLabel(status: InvoiceStatus): string {
   switch (status) {
@@ -34,17 +34,41 @@ export function InvoiceForm({
 }: {
   profileId: string;
   returnId: string;
-  invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
+  invoice: { id?: string; amountCents: number; status: InvoiceStatus; instructions: string; lines?: QuoteLine[] } | null;
   quickBooks?: boolean;
   quickBooksHref?: string | null;
   canSendInvoice?: boolean;
 }) {
+  const lines = invoice?.lines ?? [];
+  const total = lines.reduce((sum, line) => sum + (line.needsPrice ? 0 : line.amountCents), 0);
   return (
     <div className="grid gap-3">
-      <form action={saveInvoiceRecord.bind(null, profileId, returnId)} className="grid gap-2 text-sm">
+      <form action={saveInvoiceRecord.bind(null, profileId, returnId)} className="grid gap-3 text-sm">
+        {invoice ? <input type="hidden" name="invoiceId" value={invoice.id} /> : null}
+        {lines.length > 0 ? (
+          <div className="grid gap-2">
+            {lines.map((line) => (
+              <label key={line.key} className="grid gap-1">
+                <span>{line.label}{line.needsPrice ? " · set a price" : ""}</span>
+                <input type="hidden" name="lineKey" value={line.key} />
+                <input type="hidden" name="lineLabel" value={line.label} />
+                <input type="hidden" name="lineQuantity" value={line.quantity} />
+                <input type="hidden" name="lineCalculated" value={line.source === "staff" ? "" : String(line.amountCents)} />
+                <Input name="lineAmount" inputMode="decimal" defaultValue={line.needsPrice ? "" : formatDollars(line.amountCents)} placeholder="0.00" required />
+              </label>
+            ))}
+            <p className="text-sm">Total ${formatDollars(total)}</p>
+          </div>
+        ) : (
+          <label className="grid gap-1">
+            Fee
+            <Input name="amount" inputMode="decimal" defaultValue={invoice ? formatDollars(invoice.amountCents) : ""} placeholder="0.00" required />
+          </label>
+        )}
         <label className="grid gap-1">
-          Fee
-          <Input name="amount" inputMode="decimal" defaultValue={invoice ? formatDollars(invoice.amountCents) : ""} placeholder="0.00" required />
+          Add a charge
+          <Input name="extraLabel" maxLength={120} placeholder="Late fee, extension, or another charge" />
+          <Input name="extraAmount" inputMode="decimal" placeholder="0.00" />
         </label>
         <label className="grid gap-1">
           Invoice status

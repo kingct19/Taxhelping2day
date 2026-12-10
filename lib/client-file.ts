@@ -1,5 +1,5 @@
+import { engagementHasTaxReturn, engagementLabel, type TeamReturn } from "@/lib/return-workflow";
 import { taxpayerTypeLabel } from "@/lib/types";
-import type { TeamReturn } from "@/lib/return-workflow";
 
 export const clientTabs = ["overview", "returns", "files", "signed"] as const;
 export type ClientTab = (typeof clientTabs)[number];
@@ -48,6 +48,7 @@ export function partitionReturns(returns: TeamReturn[]): { open: TeamReturn[]; f
 }
 
 export function returnTitle(item: TeamReturn, labels: Record<string, string>): string {
+  if (!engagementHasTaxReturn(item.services)) return `${item.taxYear} ${engagementLabel(item.services)}`;
   const label = labels[item.filingTypeId || item.taxpayerType] ?? taxpayerTypeLabel(item.taxpayerType);
   return `${item.taxYear} ${label.toLowerCase()} return`;
 }

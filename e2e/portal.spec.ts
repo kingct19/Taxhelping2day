@@ -7,14 +7,14 @@ test("home shows the client portal and its sections", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const messages = page.getByRole("link", { name: "Messages" }).first();
   if (!(await messages.isVisible())) await page.getByRole("button", { name: "Menu" }).click();
-  await expect(page.getByRole("link", { name: "Returns" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Returns/Services" }).first()).toBeVisible();
   await expect(messages).toBeVisible();
   await expect(page.getByRole("link", { name: "Documents" }).first()).toBeVisible();
 });
 
 test("documents shows returns, or the empty list", async ({ page }) => {
   await page.goto("/portal/documents");
-  await expect(page.getByRole("heading", { name: "Returns" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Returns/Services" })).toBeVisible();
   const empty = page.getByText("You have no open returns. File a new return to start the intake forms.");
   if (await empty.isVisible()) {
     await expect(empty).toBeVisible();

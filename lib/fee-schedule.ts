@@ -1,5 +1,5 @@
 import { clientIntake, type ClientIntake, type EntityType } from "@/lib/client-intake";
-import type { Profile, TaxpayerType } from "@/lib/types";
+import { isServiceLine, type Profile, type QuoteLine, type ServiceLine, type TaxpayerType } from "@/lib/types";
 
 export type FeeSchedule = {
   single1040: number;
@@ -26,6 +26,8 @@ export type FeeSchedule = {
   wageFilingSmall: number;
   wageFilingMedium: number;
   wageFilingLarge: number;
+  planning: number;
+  quarterlyEstimates: number;
 };
 
 export const feeRateLabels: { key: keyof FeeSchedule; label: string }[] = [
@@ -53,6 +55,8 @@ export const feeRateLabels: { key: keyof FeeSchedule; label: string }[] = [
   { key: "wageFilingSmall", label: "W-2 and 1099 filing, 1 to 10" },
   { key: "wageFilingMedium", label: "W-2 and 1099 filing, 11 to 24" },
   { key: "wageFilingLarge", label: "W-2 and 1099 filing, 25 to 50" },
+  { key: "planning", label: "Tax planning" },
+  { key: "quarterlyEstimates", label: "Quarterly estimates" },
 ];
 
 export function defaultFeeSchedule(): FeeSchedule {
@@ -81,6 +85,8 @@ export function defaultFeeSchedule(): FeeSchedule {
     wageFilingSmall: 10000,
     wageFilingMedium: 15000,
     wageFilingLarge: 20000,
+    planning: 50000,
+    quarterlyEstimates: 25000,
   };
 }
 
@@ -138,4 +144,83 @@ export function estimateCents(rates: FeeSchedule, intake: ClientIntake, taxpayer
 
 export function estimateForProfile(rates: FeeSchedule, profile: Pick<Profile, "taxpayerType" | "intake">): number | null {
   return estimateCents(rates, clientIntake(profile), profile.taxpayerType);
+}
+
+export type QuoteInput = {
+  services: readonly ServiceLine[];
+  taxpayerType: TaxpayerType;
+  intake: ClientIntake;
+  bookkeepingMonths: number;
+  payrollForms: number;
+};
+
+function calculatedLine(key: string, label: string, quantity: number, unitCents: number, needsPrice = false): QuoteLine {
+  return {
+    key,
+    label,
+    quantity,
+    unitCents: needsPrice ? 0 : unitCents,
+    amountCents: needsPrice ? 0 : unitCents * quantity,
+    source: "calculated",
+    needsPrice,
+  };
+}
+
+function payrollLine(rates: FeeSchedule, forms: number): QuoteLine {
+  if (forms >= 1 && forms <= 10) return calculatedLine("payroll", "W-2 and 1099 filing, 1 to 10", 1, rates.wageFilingSmall);
+  if (forms >= 11 && forms <= 24) return calculatedLine("payroll", "W-2 and 1099 filing, 11 to 24", 1, rates.wageFilingMedium);
+  if (forms >= 25 && forms <= 50) return calculatedLine("payroll", "W-2 and 1099 filing, 25 to 50", 1, rates.wageFilingLarge);
+  const label = forms > 50 ? "W-2 and 1099 filing, more than 50" : "W-2 and 1099 filing";
+  return calculatedLine("payroll", label, Math.max(0, forms), 0, true);
+}
+
+export function quoteLines(rates: FeeSchedule, input: QuoteInput): QuoteLine[] {
+  const services = input.services.length > 0 ? input.services : ["tax_return" as const];
+  const lines: QuoteLine[] = [];
+  if (services.includes("tax_return")) {
+    const amount = estimateCents(rates, input.intake, input.taxpayerType);
+    lines.push(amount == null
+      ? calculatedLine("tax_return", input.taxpayerType === "nonprofit" ? "Form 990" : "Tax return", 1, 0, true)
+      : calculatedLine("tax_return", "Tax return", 1, amount));
+  }
+  if (services.includes("bookkeeping")) {
+    const months = input.bookkeepingMonths >= 1 && input.bookkeepingMonths <= 12 ? input.bookkeepingMonths : 12;
+    lines.push(calculatedLine("bookkeeping", `Bookkeeping, ${months} months`, months, rates.bookkeepingLow));
+  }
+  if (services.includes("payroll")) lines.push(payrollLine(rates, input.payrollForms));
+  if (services.includes("planning")) lines.push(calculatedLine("planning", "Tax planning", 1, rates.planning));
+  if (services.includes("estimates")) lines.push(calculatedLine("estimates", "Quarterly estimates", 1, rates.quarterlyEstimates));
+  return lines;
+}
+
+export function mergeQuoteLines(calculated: QuoteLine[], existing: QuoteLine[]): QuoteLine[] {
+  const staff = new Map(existing.filter((line) => line.source === "staff").map((line) => [line.key, line]));
+  const keys = new Set(calculated.map((line) => line.key));
+  const extras = existing.filter((line) => line.source === "staff" && !keys.has(line.key));
+  return [...calculated.map((line) => staff.get(line.key) ?? line), ...extras];
+}
+
+export function quoteTotal(lines: QuoteLine[]): number {
+  return lines.reduce((sum, line) => sum + (line.needsPrice ? 0 : line.amountCents), 0);
+}
+
+export function billedKeys(lines: QuoteLine[], services: readonly ServiceLine[]): string[] {
+  if (lines.length > 0) return lines.map((line) => line.key);
+  if (services.includes("tax_return") || services.length === 0) return ["tax_return"];
+  return services.filter((service) => service !== "tax_return");
+}
+
+export function quoteApprovalBlock(
+  lines: QuoteLine[],
+  covered: readonly ServiceLine[] | null,
+  letterSigned: boolean,
+): string | null {
+  if (lines.some((line) => line.needsPrice)) return "Set a price on every line before sending the invoice.";
+  if (!letterSigned) return "The engagement letter has to be signed before this invoice is sent.";
+  const snapshot = covered ?? ["tax_return" as const];
+  const missing = lines
+    .map((line) => line.key)
+    .filter((key): key is ServiceLine => isServiceLine(key) && !snapshot.includes(key));
+  if (missing.length > 0) return "A signed letter has to list the new services before this invoice is sent.";
+  return null;
 }

@@ -1,4 +1,5 @@
 import { defaultFeeSchedule, parseFeeSchedule, type FeeSchedule } from "@/lib/fee-schedule";
+import { defaultServiceCards, parseServiceCards, type ServiceCard } from "@/lib/service-cards";
 import { standardDocuments } from "@/lib/season";
 import { documentKinds, isTaxpayerType, taxFormFor, taxpayerTypeLabel, taxpayerTypes, type DocumentKind, type TaxpayerType } from "@/lib/types";
 
@@ -23,6 +24,7 @@ export type CatalogType = {
 export type FilingCatalog = {
   types: CatalogType[];
   rates: FeeSchedule;
+  serviceCards: ServiceCard[];
 };
 
 const idPattern = /^[a-z0-9-]{1,40}$/;
@@ -30,6 +32,7 @@ const idPattern = /^[a-z0-9-]{1,40}$/;
 export function defaultFilingCatalog(): FilingCatalog {
   return {
     rates: defaultFeeSchedule(),
+    serviceCards: defaultServiceCards(),
     types: taxpayerTypes.map((id) => ({
       id,
       label: taxpayerTypeLabel(id),
@@ -138,7 +141,8 @@ export function parseFilingCatalog(value: unknown): FilingCatalog {
     if (!isTaxpayerType(row.id) && !types.some((item) => item.id === row.id)) types.push(row);
   }
   const rates = parseFeeSchedule(value && typeof value === "object" ? (value as { rates?: unknown }).rates : undefined);
-  return { types: types.slice(0, 30), rates };
+  const serviceCards = parseServiceCards(value && typeof value === "object" ? (value as { serviceCards?: unknown }).serviceCards : undefined);
+  return { types: types.slice(0, 30), rates, serviceCards };
 }
 
 export function catalogType(catalog: FilingCatalog, id: string): CatalogType | null {

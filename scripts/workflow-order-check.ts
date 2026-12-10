@@ -131,7 +131,7 @@ assert.match(advanceBlocker({
 assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: [bank, poa], threads: clearThreads, authorizations: [], invoice: null, filings: [],
 }) ?? "", /engagement letter/);
-const sentInvoice: Invoice = { id: "inv", returnId: "return-1", amountCents: 35000, status: "sent", instructions: "Pay from the QuickBooks email.", updatedAt: "2026-02-02T00:00:00.000Z" };
+const sentInvoice: Invoice = { id: "inv", returnId: "return-1", amountCents: 35000, status: "sent", instructions: "Pay from the QuickBooks email.", lines: [], updatedAt: "2026-02-02T00:00:00.000Z" };
 const paidInvoice: Invoice = { ...sentInvoice, status: "paid" };
 assert.match(advanceBlocker({
   workflow: workflow({ stage: "documents" }), profile, signatures: intakeSigned, threads: clearThreads, authorizations: [], invoice: null, filings: [],

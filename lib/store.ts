@@ -31,6 +31,7 @@ import { bindSmartdocAutomations, paymentAutomationId, seedSmartdocAutomations, 
 import { readableAssignments, type PracticeAssignments } from "@/lib/assignments";
 import { signatureFingerprint } from "@/lib/firm-autosign";
 import { avatarContentType, avatarExtension, avatarMime, avatarStorageKey, safeAvatarPath } from "@/lib/avatar";
+import { isServiceCardId, serviceCardStorageKey, storedServiceCardPath } from "@/lib/service-cards";
 import { blankConversation, conversationFromSupabase, normalizeConversation, normalizeMessage, parseAttachments, parseDelivery } from "@/lib/conversation";
 import { defaultSuggestions } from "@/lib/inbox-view";
 import { asWorkflow, initialWorkflow, type TeamReturn, type Workflow } from "@/lib/return-workflow";
@@ -72,7 +73,7 @@ import { defaultFilingCatalog, parseFilingCatalog, type FilingCatalog } from "@/
 import { defaultOfficeHours, parseOfficeHours, type OfficeHours } from "@/lib/office-hours";
 import { parseNotificationPrefs, type NotificationMail, type NotificationMailChannel, type NotificationMailStatus, type NotificationPrefs } from "@/lib/notification-prefs";
 import { defaultSignInMethods, parseSignInMethods, readableSignInMethods, signInMethodsError, type SignInMethods } from "@/lib/sign-in-methods";
-import { normalizeFiling, orderedFilingTypes, taskKinds } from "@/lib/types";
+import { normalizeFiling, orderedFilingTypes, parseQuoteLines, taskKinds } from "@/lib/types";
 
 type StoredProfile = Profile & { taxIdEncrypted: string | null; intakeSecrets?: IntakeSecrets };
 
@@ -136,10 +137,10 @@ export type Store = {
   listAuthorizations(returnId?: string): Promise<EfileAuthorization[]>;
   saveAuthorization(input: Omit<EfileAuthorization, "id">): Promise<EfileAuthorization>;
   listInvoices(returnId?: string): Promise<Invoice[]>;
-  saveInvoice(input: Omit<Invoice, "id" | "updatedAt">): Promise<Invoice>;
+  saveInvoice(input: Omit<Invoice, "id" | "updatedAt" | "lines"> & { id?: string; lines?: Invoice["lines"]; create?: boolean }): Promise<Invoice>;
   bumpReturnVersion(id: string): Promise<number | null>;
   listTeamReturns(): Promise<TeamReturn[]>;
-  updateWorkflow(id: string, workflow: Workflow & { taxpayerType?: TaxpayerType }): Promise<boolean>;
+  updateWorkflow(id: string, workflow: Workflow & { taxpayerType?: TaxpayerType; filingTypeId?: string }): Promise<boolean>;
   listReturns(profileId: string): Promise<TaxReturn[]>;
   createReturn(input: Omit<TaxReturn, "id" | "returnVersion"> & { source?: LeadSource; services?: ServiceLine[] }): Promise<void>;
   getFilingCatalog(): Promise<FilingCatalog>;
@@ -161,6 +162,9 @@ export type Store = {
   saveAvatar(input: { profileId: string; contentType: string; bytes: Buffer }): Promise<Profile>;
   clearAvatar(profileId: string): Promise<Profile | null>;
   readAvatar(profileId: string): Promise<{ contentType: string; bytes: Buffer } | null>;
+  saveServiceCardImage(input: { id: string; contentType: string; bytes: Buffer }): Promise<string>;
+  removeServiceCardImage(id: string): Promise<void>;
+  readServiceCardImage(id: string): Promise<{ contentType: string; bytes: Buffer } | null>;
   saveRepresentativeSignature(bytes: Buffer): Promise<void>;
   readRepresentativeSignature(): Promise<Buffer | null>;
   issueToken(profileId: string): Promise<string>;
@@ -591,6 +595,39 @@ const localStore: Store = {
       }
     });
   },
+  async saveServiceCardImage(input) {
+    if (!isServiceCardId(input.id)) throw new Error("That service was not found.");
+    const contentType = avatarContentType(input.bytes, input.contentType);
+    if (!contentType) throw new Error("Use a JPG, PNG, or WebP image under 2.5 MB.");
+    const extension = avatarExtension(contentType);
+    const relative = serviceCardStorageKey(input.id, extension);
+    await mkdir(path.dirname(path.join(dataDir, relative)), { recursive: true });
+    await writeFile(path.join(dataDir, relative), input.bytes);
+    for (const other of ["jpg", "png", "webp"] as const) {
+      if (other === extension) continue;
+      await rm(path.join(dataDir, serviceCardStorageKey(input.id, other)), { force: true });
+    }
+    return relative;
+  },
+  async removeServiceCardImage(id) {
+    if (!isServiceCardId(id)) return;
+    for (const extension of ["jpg", "png", "webp"] as const) {
+      await rm(path.join(dataDir, serviceCardStorageKey(id, extension)), { force: true });
+    }
+  },
+  async readServiceCardImage(id) {
+    if (!isServiceCardId(id)) return null;
+    const catalog = await this.getFilingCatalog();
+    const card = catalog.serviceCards.find((item) => item.id === id);
+    const relative = card ? storedServiceCardPath(card.image) : null;
+    if (!relative) return null;
+    try {
+      const bytes = await readFile(path.join(dataDir, relative));
+      return { contentType: avatarMime(relative), bytes };
+    } catch {
+      return null;
+    }
+  },
   async saveRepresentativeSignature(bytes) {
     if (bytes.length < 80 || bytes.length > 500_000) throw new Error("Draw the signature again.");
     await mkdir(dataDir, { recursive: true });
@@ -816,12 +853,27 @@ const localStore: Store = {
     });
   },
   async listInvoices(returnId) {
-    return withDb(false, (db) => db.invoices.filter((item) => !returnId || item.returnId === returnId));
+    return withDb(false, (db) => db.invoices
+      .filter((item) => !returnId || item.returnId === returnId)
+      .map((item) => ({ ...item, lines: parseQuoteLines(item.lines) })));
   },
   async saveInvoice(input) {
     return withDb(true, (db) => {
-      const existing = db.invoices.find((item) => item.returnId === input.returnId);
-      const record = { ...input, id: existing?.id ?? randomUUID(), updatedAt: new Date().toISOString() };
+      const forReturn = db.invoices.filter((item) => item.returnId === input.returnId);
+      const existing = input.id
+        ? db.invoices.find((item) => item.id === input.id)
+        : input.create
+          ? undefined
+          : forReturn.find((item) => item.status === "draft") ?? (forReturn.length === 1 ? forReturn[0] : undefined);
+      const record = {
+        returnId: input.returnId,
+        amountCents: input.amountCents,
+        status: input.status,
+        instructions: input.instructions,
+        lines: input.lines ?? existing?.lines ?? [],
+        id: existing?.id ?? randomUUID(),
+        updatedAt: new Date().toISOString(),
+      };
       if (existing) Object.assign(existing, record);
       else db.invoices.push(record);
       return record;
@@ -1341,6 +1393,34 @@ function supabaseStore(client: SupabaseClient): Store {
       if (file.error || !file.data) return null;
       return { contentType: avatarMime(relative), bytes: Buffer.from(await file.data.arrayBuffer()) };
     },
+    async saveServiceCardImage(input) {
+      const cardId = input.id;
+      if (!isServiceCardId(cardId)) throw new Error("That service was not found.");
+      const contentType = avatarContentType(input.bytes, input.contentType);
+      if (!contentType) throw new Error("Use a JPG, PNG, or WebP image under 2.5 MB.");
+      const extension = avatarExtension(contentType);
+      const relative = serviceCardStorageKey(cardId, extension);
+      const upload = await client.storage.from(bucket).upload(relative, input.bytes, { contentType, upsert: true });
+      if (upload.error) throw new Error(upload.error.message);
+      const others = (["jpg", "png", "webp"] as const).filter((item) => item !== extension).map((item) => serviceCardStorageKey(cardId, item));
+      await client.storage.from(bucket).remove(others);
+      return relative;
+    },
+    async removeServiceCardImage(id) {
+      if (!isServiceCardId(id)) return;
+      const cardId = id;
+      await client.storage.from(bucket).remove((["jpg", "png", "webp"] as const).map((extension) => serviceCardStorageKey(cardId, extension)));
+    },
+    async readServiceCardImage(id) {
+      if (!isServiceCardId(id)) return null;
+      const catalog = await this.getFilingCatalog();
+      const card = catalog.serviceCards.find((item) => item.id === id);
+      const relative = card ? storedServiceCardPath(card.image) : null;
+      if (!relative) return null;
+      const file = await client.storage.from(bucket).download(relative);
+      if (file.error || !file.data) return null;
+      return { contentType: avatarMime(relative), bytes: Buffer.from(await file.data.arrayBuffer()) };
+    },
     async saveRepresentativeSignature(bytes) {
       if (bytes.length < 80 || bytes.length > 500_000) throw new Error("Draw the signature again.");
       const upload = await client.storage.from(bucket).upload("firm/representative-signature.png", bytes, { contentType: "image/png", upsert: true });
@@ -1737,25 +1817,38 @@ function supabaseStore(client: SupabaseClient): Store {
       const rows: Invoice[] = [];
       for (let offset = 0; ; offset += 500) {
         let query = client.from("invoices")
-          .select("id, returnId:return_id, amountCents:amount_cents, status, instructions, updatedAt:updated_at")
+          .select("id, returnId:return_id, amountCents:amount_cents, status, instructions, lines, updatedAt:updated_at")
           .order("id").range(offset, offset + 499);
         if (returnId) query = query.eq("return_id", returnId);
         const { data, error } = await query;
         if (error) throw new Error(error.message);
-        rows.push(...(data as Invoice[]));
+        rows.push(...(data as Invoice[]).map((item) => ({ ...item, lines: parseQuoteLines(item.lines) })));
         if (data.length < 500) return rows;
       }
     },
     async saveInvoice(input) {
-      const { data, error } = await client.from("invoices").upsert({
+      const rows = await this.listInvoices(input.returnId);
+      const existing = input.id
+        ? rows.find((item) => item.id === input.id)
+        : input.create
+          ? undefined
+          : rows.find((item) => item.status === "draft") ?? (rows.length === 1 ? rows[0] : undefined);
+      const lines = input.lines ?? existing?.lines ?? [];
+      const payload = {
         return_id: input.returnId,
         amount_cents: input.amountCents,
         status: input.status,
         instructions: input.instructions,
+        lines,
         updated_at: new Date().toISOString(),
-      }, { onConflict: "return_id" }).select("id, returnId:return_id, amountCents:amount_cents, status, instructions, updatedAt:updated_at").single();
+      };
+      const selected = "id, returnId:return_id, amountCents:amount_cents, status, instructions, lines, updatedAt:updated_at";
+      const query = existing
+        ? client.from("invoices").update(payload).eq("id", existing.id).select(selected).single()
+        : client.from("invoices").insert(payload).select(selected).single();
+      const { data, error } = await query;
       if (error) throw new Error(error.message);
-      return data as Invoice;
+      return { ...(data as Invoice), lines: parseQuoteLines((data as Invoice).lines) };
     },
     async bumpReturnVersion(id) {
       const { data, error } = await client.from("tax_returns").select("return_version").eq("id", id).maybeSingle();
@@ -1786,7 +1879,7 @@ function supabaseStore(client: SupabaseClient): Store {
       const { data, error } = await client.from("tax_returns").update({
         stage: workflow.stage, owner_id: workflow.owner, due_date: workflow.due,
         next_action: workflow.nextAction, waiting_on: workflow.waitingOn, source: workflow.source,
-        services: workflow.services, ...(workflow.taxpayerType ? { taxpayer_type: workflow.taxpayerType } : {}), reviewer_id: workflow.reviewerId, reviewed_at: workflow.reviewedAt,
+        services: workflow.services, ...(workflow.taxpayerType ? { taxpayer_type: workflow.taxpayerType } : {}), ...(workflow.filingTypeId ? { filing_type_id: workflow.filingTypeId } : {}), reviewer_id: workflow.reviewerId, reviewed_at: workflow.reviewedAt,
         delivered_at: workflow.deliveredAt, archived_at: workflow.archivedAt, desk: workflow.desk, revision: workflow.revision + 1,
         stage_entered_at: stageEnteredAt,
       }).eq("id", id).eq("revision", workflow.revision).select("id");

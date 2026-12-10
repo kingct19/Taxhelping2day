@@ -18,6 +18,7 @@ export type PortalReturnItem = {
   complete: number;
   paymentDue?: boolean;
   intake?: boolean;
+  work?: { label: string; status: string; tone: "neutral" | "progress" | "success" }[];
   worker: ReturnWorker;
 };
 
@@ -37,7 +38,7 @@ export function ReturnList({ items, selectedId }: { items: PortalReturnItem[]; s
 
   return (
     <aside className="grid h-fit gap-2 rounded-xl border bg-card p-2 lg:sticky lg:top-4">
-      <p className="px-2 pt-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Returns</p>
+      <p className="px-2 pt-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Files</p>
       <div className="grid gap-1">
         {items.map((item) => {
           const active = item.id === activeId;
@@ -62,7 +63,14 @@ export function ReturnList({ items, selectedId }: { items: PortalReturnItem[]; s
                     {item.paymentDue ? <Badge variant="warning">Payment due</Badge> : null}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">{item.worker.name}</span>
-                  <span className="block text-xs text-muted-foreground">Form {item.form}</span>
+                  {item.form ? <span className="block text-xs text-muted-foreground">Form {item.form}</span> : null}
+                  {item.work && item.work.length > 0 ? (
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {item.work.map((row) => (
+                        <Badge key={row.label} variant={row.tone}>{row.label} · {row.status}</Badge>
+                      ))}
+                    </span>
+                  ) : null}
                   <span className="block text-xs text-muted-foreground">{statusLine(item)}</span>
                 </span>
               </span>

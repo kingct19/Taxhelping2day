@@ -3,9 +3,9 @@ import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { advanceBlocker, sendBackBlocker } from "@/lib/engagement";
 import { staffNext } from "@/lib/next-action";
 import { requestThreads } from "@/lib/request-thread";
-import { nextStage, sendBackTarget, shownStage, type Stage, type WaitingOn } from "@/lib/return-workflow";
+import { nextEngagementStage, sendBackTarget, shownStage, type Stage, type WaitingOn } from "@/lib/return-workflow";
 import { getStore } from "@/lib/store";
-import type { TaxpayerType } from "@/lib/types";
+import { invoiceForGate, type TaxpayerType } from "@/lib/types";
 
 export type DeskReturn = {
   id: string;
@@ -90,7 +90,7 @@ export async function loadDeskReturns(): Promise<DeskReturn[]> {
         authorizations: authorizations.filter((row) => row.returnId === item.id),
         returnVersion: item.returnVersion,
       });
-      const forward = nextStage(stage);
+      const forward = nextEngagementStage(stage, item.services);
       const back = sendBackTarget(stage);
       const gate = profile
         ? {
@@ -99,7 +99,7 @@ export async function loadDeskReturns(): Promise<DeskReturn[]> {
             signatures: pack?.signatures ?? [],
             threads,
             authorizations: authorizations.filter((row) => row.returnId === item.id),
-            invoice: invoices.find((row) => row.returnId === item.id) ?? null,
+            invoice: invoiceForGate(invoices.filter((row) => row.returnId === item.id)),
             filings: returnFilings,
             catalog,
           }

@@ -1,8 +1,12 @@
 import Link from "next/link";
+import { ServiceEngagementForm } from "@/components/portal/service-engagement-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createTaxReturn } from "@/lib/actions";
+import { emptyServiceChoices } from "@/lib/return-desk";
+import { presentServiceCards } from "@/lib/service-cards";
+import { getStore } from "@/lib/store";
 import { partitionReturns, returnTitle } from "@/lib/client-file";
 import { filingPlace, filingStatusLabel } from "@/lib/next-action";
 import { returnFieldClass, shortDate } from "@/lib/return-progress";
@@ -56,7 +60,7 @@ function ReturnLink({ item }: { item: TeamReturn }) {
   );
 }
 
-export function ClientReturns({
+export async function ClientReturns({
   profileId,
   taxpayerType,
   returns,
@@ -70,6 +74,12 @@ export function ClientReturns({
   labels: Record<string, string>;
 }) {
   const { open, filed } = partitionReturns(returns);
+  const store = getStore();
+  const client = await store.getProfile(profileId);
+  const catalog = await store.getFilingCatalog();
+  const cards = presentServiceCards(catalog.serviceCards, catalog.rates);
+  const year = new Date().getFullYear();
+  const filingTypes = catalog.types.filter((type) => !type.retired).map((type) => ({ id: type.id, label: type.label, form: type.form }));
 
   return (
     <div className="grid gap-3">
@@ -132,6 +142,23 @@ export function ClientReturns({
           </ul>
         )}
       </section>
+      <details className="rounded-lg border p-3">
+        <summary className="cursor-pointer text-sm font-medium">Open a service</summary>
+        <div className="mt-3">
+          <ServiceEngagementForm
+            profileId={profileId}
+            year={year}
+            years={[year + 1, year, year - 1, year - 2]}
+            entity=""
+            who={taxpayerType === "nonprofit" ? "organization" : taxpayerType === "business" ? "business" : "person"}
+            services={[]}
+            choices={emptyServiceChoices()}
+            identity={client ? { name: client.name, phone: client.phone, address: client.address, city: client.city, state: client.state, zip: client.zip, taxIdOnFile: Boolean(client.taxIdLast4) } : undefined}
+            cards={cards}
+            filingTypes={filingTypes}
+          />
+        </div>
+      </details>
       <details className="rounded-lg border p-3">
         <summary className="cursor-pointer text-sm font-medium">Open a tax return</summary>
         <form action={createTaxReturn.bind(null, profileId)} className="mt-3 grid gap-3 text-sm">

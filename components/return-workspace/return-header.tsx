@@ -1,10 +1,12 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { ReturnActions } from "@/components/return-workspace/return-actions";
+import { ServiceWorkPanel } from "@/components/portal/service-work-panel";
 import { shortDate } from "@/lib/return-progress";
 import { readinessLabel, type Readiness } from "@/lib/return-readiness";
-import { stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
+import { engagementHasTaxReturn, stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
 import { readinessTone } from "@/lib/status-tone";
+import { serviceWorkDetail, serviceWorkStateLabel, serviceWorkTone, type ServiceChoices, type ServiceWorkId, type ServiceWorkState } from "@/lib/return-desk";
 import type { Invoice, LeadSource, ServiceLine } from "@/lib/types";
 
 type Person = { id: string; name: string };
@@ -74,10 +76,13 @@ export function ReturnHeader({
   revision,
   source,
   services,
+  serviceChoices,
   invoice,
   quickBooks = false,
   quickBooksHref = null,
   canSendInvoice = false,
+  work = [],
+  workAction,
 }: {
   clientName: string;
   avatar?: string | null;
@@ -105,13 +110,17 @@ export function ReturnHeader({
   revision: number;
   source: LeadSource;
   services: ServiceLine[];
+  serviceChoices: ServiceChoices;
   invoice: Invoice | null;
   quickBooks?: boolean;
   quickBooksHref?: string | null;
   canSendInvoice?: boolean;
+  work?: { id: ServiceWorkId; label: string; state: ServiceWorkState }[];
+  workAction?: FormAction;
 }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-3">
+    <header className="grid gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex min-w-0 items-start gap-3">
         <Avatar size="lg">
           {avatar ? <AvatarImage src={avatar} alt="" /> : null}
@@ -161,12 +170,29 @@ export function ReturnHeader({
           revision={revision}
           source={source}
           services={services}
+          serviceChoices={serviceChoices}
           invoice={invoice}
           quickBooks={quickBooks}
           quickBooksHref={quickBooksHref}
           canSendInvoice={canSendInvoice}
         />
       </div>
+      </div>
+      {work.length > 0 && workAction ? (
+        <ServiceWorkPanel
+          audience="staff"
+          taxReturn={engagementHasTaxReturn(services)}
+          action={workAction}
+          items={work.map((item) => ({
+            id: item.id,
+            label: item.label,
+            status: serviceWorkStateLabel(item.state),
+            detail: serviceWorkDetail(item.state),
+            tone: serviceWorkTone(item.state),
+            state: item.state,
+          }))}
+        />
+      ) : null}
     </header>
   );
 }

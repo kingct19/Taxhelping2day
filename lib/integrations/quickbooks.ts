@@ -116,17 +116,17 @@ export async function upsertDraftInvoice(input: {
   customerId: string;
   itemId: string;
   email: string;
-  amount: number;
-  description: string;
+  lines: { amount: number; description: string }[];
   invoiceId: string | null;
   syncToken: string | null;
 }): Promise<{ id: string; syncToken: string }> {
-  const line = [{
-    Amount: input.amount,
+  const priced = input.lines.filter((line) => line.amount > 0);
+  const line = (priced.length > 0 ? priced : input.lines).map((item) => ({
+    Amount: item.amount,
     DetailType: "SalesItemLineDetail",
-    Description: input.description,
-    SalesItemLineDetail: { ItemRef: { value: input.itemId }, Qty: 1, UnitPrice: input.amount },
-  }];
+    Description: item.description,
+    SalesItemLineDetail: { ItemRef: { value: input.itemId }, Qty: 1, UnitPrice: item.amount },
+  }));
   if (input.invoiceId && input.syncToken) {
     const updated = await qbo<{ Invoice?: { Id?: string; SyncToken?: string } }>(input.realmId, "/invoice", {
       method: "POST",

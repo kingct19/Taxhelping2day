@@ -2,8 +2,8 @@ import { isOrganizerItem, type LetterPhase } from "@/lib/engagement";
 import { clientOwes, type RequestThread } from "@/lib/request-thread";
 import { returnDeliveryMessage } from "@/lib/return-delivery";
 import type { Readiness } from "@/lib/return-readiness";
-import { stageIndex, type Stage } from "@/lib/return-workflow";
-import { documentRequests, documentsForId, documentsForIds, scopeHousehold, type CatalogLists, type SeasonStage } from "@/lib/season";
+import { engagementHasTaxReturn, engagementLabel, stageIndex, type Stage } from "@/lib/return-workflow";
+import { documentRequests, documentsForId, documentsForIds, scopeHousehold, type CatalogLists, type DocumentRequest, type SeasonStage } from "@/lib/season";
 import { poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
 import type { IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
@@ -17,6 +17,7 @@ import type {
   Message,
   Profile,
   RequestState,
+  ServiceLine,
   SignatureRecord,
   TaxpayerType,
 } from "@/lib/types";
@@ -134,6 +135,7 @@ export function deriveClientStage(input: {
 export type ClientStepReadiness = {
   id: ClientStage;
   readiness: Readiness;
+  label?: string;
 };
 
 function reached(stage: Stage | null, target: Stage): boolean {
@@ -169,6 +171,7 @@ export function clientProgress(input: {
   season: SeasonStage | null;
   invoiceStatus: Invoice["status"] | null;
   signed?: boolean;
+  taxReturn?: boolean;
 }): ClientProgress {
   const season = input.season;
   const stage = input.returnStage;
@@ -181,16 +184,27 @@ export function clientProgress(input: {
   const filed = ((stage === "delivery" || stage === "renewal") && !reviewOpen) || (allAccepted && !reviewOpen);
   const approved = input.signed === true && !rejected;
   const waitingOnSignature = !filed && !approved && (rejected || stage === "review" || reached(stage, "approval") || reviewOpen);
-  const steps: ClientStepReadiness[] = [
-    { id: "getting_started", readiness: started ? "complete" : season === "profile" || season === "scope" || stage === "lead" || stage === "onboarding" ? "in_progress" : "not_started" },
-    { id: "sign_agreement", readiness: intakeDone ? "complete" : season === "letter" ? "in_progress" : "not_started" },
-    { id: "upload_documents", readiness: docsDone ? "complete" : season === "documents" ? "in_progress" : "not_started" },
-    { id: "payment", readiness: paymentReadiness(input.invoiceStatus, intakeDone) },
-    { id: "preparation", readiness: reached(stage, "review") || filed ? "complete" : stage === "preparation" ? "in_progress" : "not_started" },
-    { id: "review_sign", readiness: filed || approved ? "complete" : waitingOnSignature ? "needs_attention" : "not_started" },
-    { id: "completed", readiness: filed ? "complete" : "not_started" },
-  ];
-  const focus: ClientStage = filed
+  const inService = stage === "renewal" || stage === "delivery";
+  const steps: ClientStepReadiness[] = input.taxReturn === false
+    ? [
+        { id: "getting_started", readiness: started ? "complete" : season === "profile" || season === "scope" || stage === "lead" || stage === "onboarding" ? "in_progress" : "not_started" },
+        { id: "sign_agreement", label: "Agreement", readiness: intakeDone ? "complete" : season === "letter" ? "in_progress" : "not_started" },
+        { id: "upload_documents", readiness: docsDone ? "complete" : season === "documents" ? "in_progress" : "not_started" },
+        { id: "payment", readiness: paymentReadiness(input.invoiceStatus, intakeDone) },
+        { id: "completed", label: "In service", readiness: inService ? "complete" : "not_started" },
+      ]
+    : [
+        { id: "getting_started", readiness: started ? "complete" : season === "profile" || season === "scope" || stage === "lead" || stage === "onboarding" ? "in_progress" : "not_started" },
+        { id: "sign_agreement", readiness: intakeDone ? "complete" : season === "letter" ? "in_progress" : "not_started" },
+        { id: "upload_documents", readiness: docsDone ? "complete" : season === "documents" ? "in_progress" : "not_started" },
+        { id: "payment", readiness: paymentReadiness(input.invoiceStatus, intakeDone) },
+        { id: "preparation", readiness: reached(stage, "review") || filed ? "complete" : stage === "preparation" ? "in_progress" : "not_started" },
+        { id: "review_sign", readiness: filed || approved ? "complete" : waitingOnSignature ? "needs_attention" : "not_started" },
+        { id: "completed", readiness: filed ? "complete" : "not_started" },
+      ];
+  const focus: ClientStage = input.taxReturn === false
+    ? (inService ? "completed" : steps.find((step) => step.readiness !== "complete" && step.id !== "completed")?.id ?? "getting_started")
+    : filed
     ? "completed"
     : waitingOnSignature
       ? "review_sign"
@@ -296,6 +310,14 @@ function shortRequestTitle(body: string): string {
 export function documentsForReturn(returnId: string, documents: DocumentRecord[], messages: Message[]): DocumentRecord[] {
   const linked = new Set(messages.flatMap((message) => (message.returnId === returnId && message.documentId ? [message.documentId] : [])));
   return documents.filter((document) => document.returnId === returnId || (!document.returnId && linked.has(document.id)));
+}
+
+export function engagementName(
+  item: { taxpayerType: TaxpayerType; filingTypeId?: string; services: readonly ServiceLine[] },
+  catalog: { types: { id: string; label: string; form: string }[] },
+): { label: string; form: string } {
+  if (!engagementHasTaxReturn(item.services)) return { label: engagementLabel(item.services), form: "" };
+  return returnTypeName(item, catalog);
 }
 
 export function returnTypeName(
@@ -586,6 +608,7 @@ export function requirementCards(input: {
   scope?: "all" | "standard" | "extras";
   catalog?: CatalogLists;
   returnId?: string;
+  requests?: DocumentRequest[];
 }): RequirementCardModel[] {
   const attachmentIds = new Set(input.attachmentIds ?? []);
   const claimed = new Set<string>();
@@ -608,7 +631,7 @@ export function requirementCards(input: {
     }
   }
   const fallback = types[0] && isTaxpayerType(types[0]) ? types[0] : input.profile.taxpayerType;
-  const requests = scope === "extras" ? [] : scopeHousehold(
+  const requests = scope === "extras" ? [] : input.requests ?? scopeHousehold(
     intake.answered ? documentsForIds(types, input.catalog) : documentRequests(fallback),
     input.profile,
     intake.needs,

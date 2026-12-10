@@ -2,6 +2,7 @@
 
 import { type ReactNode } from "react";
 import { useSavedState } from "@/hooks/use-saved-state";
+import { ServiceWorkPanel, type ServiceWorkView } from "@/components/portal/service-work-panel";
 import { ReturnWorkerCard, type ReturnWorker } from "@/components/portal/return-worker";
 import { StageChecklist } from "@/components/portal/stage-checklist";
 import { ReturnPanelFade } from "@/components/return-workspace/panel-fade";
@@ -37,6 +38,8 @@ function DocumentBody({
   counts,
   panels,
   intake = null,
+  work = [],
+  taxReturn = true,
 }: {
   returnId: string;
   defaultTab: DocumentTab;
@@ -53,6 +56,8 @@ function DocumentBody({
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
   intake?: ReactNode;
+  work?: ServiceWorkView[];
+  taxReturn?: boolean;
 }) {
   const [tab, setTab] = useSavedState<DocumentTab>(`view:portal-tab:${returnId}`, defaultTab, isDocumentTab);
 
@@ -60,6 +65,7 @@ function DocumentBody({
     return (
       <div className="grid gap-3">
         <h2 className="font-serif text-2xl">{heading}</h2>
+        <ServiceWorkPanel items={work} taxReturn={taxReturn} />
         <p className="max-w-2xl text-sm text-muted-foreground">
           You cancelled this return. The firm can see it as canceled. File this year and type again whenever you want to pick it back up.
         </p>
@@ -71,6 +77,7 @@ function DocumentBody({
   return (
     <div className="grid gap-4">
       <StageChecklist steps={progress.steps} focus={progress.focus} />
+      <ServiceWorkPanel items={work} taxReturn={taxReturn} />
       <p className="max-w-2xl text-sm text-muted-foreground">{clientStageDetail(stage, signed)}</p>
       <ReturnWorkerCard worker={worker} returnId={returnId} />
       {payment}
@@ -138,6 +145,8 @@ export function ReturnDocuments({
   counts,
   panels,
   intake = null,
+  work = [],
+  taxReturn = true,
 }: {
   returnId: string;
   defaultTab: DocumentTab;
@@ -154,10 +163,12 @@ export function ReturnDocuments({
   counts: Record<DocumentTab, number>;
   panels: Record<DocumentTab, ReactNode>;
   intake?: ReactNode;
+  work?: ServiceWorkView[];
+  taxReturn?: boolean;
 }) {
   return (
     <ReturnPanelFade panel={returnId} mode="wait">
-      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} signed={signed} progress={progress} summary={summary} worker={worker} cancel={cancel} payment={payment} finished={finished} counts={counts} panels={panels} intake={intake} />
+      <DocumentBody key={returnId} returnId={returnId} defaultTab={defaultTab} heading={heading} canceled={canceled} stage={stage} signed={signed} progress={progress} summary={summary} worker={worker} cancel={cancel} payment={payment} finished={finished} counts={counts} panels={panels} intake={intake} work={work} taxReturn={taxReturn} />
     </ReturnPanelFade>
   );
 }

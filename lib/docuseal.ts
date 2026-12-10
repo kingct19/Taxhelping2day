@@ -153,7 +153,7 @@ export async function syncSubmission(submissionId: number) {
     if (engagementPdf && taxReturn && (engagementLetter || paymentAuthorization)) {
       const signatureKind = engagementLetter ? "engagement" : "bank";
       const signed = await store.listSignatures(taxReturn.profileId);
-      if (!signed.some((item) => item.kind === signatureKind)) {
+      if (!signed.some((item) => item.kind === signatureKind) || engagementLetter) {
         const saved = await store.addSignature({
           profileId: taxReturn.profileId,
           kind: signatureKind,
@@ -162,7 +162,14 @@ export async function syncSubmission(submissionId: number) {
           bytes: engagementPdf,
         });
         await syncSignature(saved.id);
-        if (engagementLetter) await draftEngagementInvoice(taxReturn.id);
+        if (engagementLetter) {
+          const open = (await store.listTeamReturns()).filter((item) => item.profileId === taxReturn.profileId && !item.archivedAt);
+          for (const item of open) {
+            const services = item.services.length > 0 ? [...item.services] : ["tax_return" as const];
+            await store.updateWorkflow(item.id, { ...item, desk: { ...item.desk, letterServices: services } });
+          }
+          await draftEngagementInvoice(taxReturn.id);
+        }
         await store.addMessage({
           profileId: taxReturn.profileId,
           returnId: taxReturn.id,

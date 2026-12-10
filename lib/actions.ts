@@ -1,13 +1,13 @@
 "use server";
 
-import { clientMayCancel, isStage, nextStage, sendBackTarget, stages } from "@/lib/return-workflow";
+import { clientMayCancel, isStage, nextEngagementStage, sendBackTarget, shownStage, stages } from "@/lib/return-workflow";
 import { deriveStage, filingPlace, filingPrompt, filingStatusLabel } from "@/lib/next-action";
 import { runDocumentsReady, runEfileSigned, runEnteredStage, runFilingAccepted, runInvited, runProfileComplete, runReturnCancelled } from "@/lib/automation-run";
 import { advanceBlocker, sendBackBlocker } from "@/lib/engagement";
 import { seedOrganizer } from "@/lib/organizer";
 import { requestRoot, requestThreads } from "@/lib/request-thread";
 import { preparationBlockers, reviewBlockers } from "@/lib/return-readiness";
-import { preparationChecklist, reviewChecklist, type DeskIssue, type FederalDirection } from "@/lib/return-desk";
+import { emptyServiceChoices, isServiceWorkState, mergeServiceWork, preparationChecklist, reviewChecklist, serviceWorkItems, type DeskIssue, type FederalDirection, type ServiceChoices, type ServiceWork } from "@/lib/return-desk";
 import { randomUUID } from "crypto";
 import { clerkClient } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
@@ -22,15 +22,17 @@ import { isActiveStaff, isStaffRank, isStaffStatus, teammateUpdateError } from "
 import { buildSignedPdf } from "@/lib/pdf";
 import { formatBytes } from "@/lib/inbox-view";
 import { parseFilingCatalog, returnTaxpayerType } from "@/lib/filing-catalog";
+import { defaultServiceCards, isServiceCardId } from "@/lib/service-cards";
 import { nextInvoiceStatus, parseDollars } from "@/lib/integrations/rules";
-import { quickBooksConnected, syncClient, syncDocument, syncInvoiceDraft, syncReturn, syncSignature } from "@/lib/integrations/sync";
+import { draftEngagementInvoice, quickBooksConnected, syncClient, syncDocument, syncInvoiceDraft, syncReturn, syncSignature } from "@/lib/integrations/sync";
 import { returnDeliveryMessage } from "@/lib/return-delivery";
 import { returnSignatureFilename } from "@/lib/return-signature";
 import { clientIntake, dataFormReady, intakeError, intakeFromForm, publicIntake } from "@/lib/client-intake";
 import { prefillIntake } from "@/lib/data-wizard";
 import { isBankMethod, requiredPoaParties, type PoaParty } from "@/lib/intake-forms";
 import { isFilingNeed } from "@/lib/filing-needs";
-import { documentKinds, isConversationChannel, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRejectionOwner, isRequestBlock, isTaskStatus, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type DocumentKind, type EfileSigner, type Profile, type ProfileUpdate, type RequestState, type ServiceLine, type SignatureKind } from "@/lib/types";
+import { quoteApprovalBlock, quoteTotal } from "@/lib/fee-schedule";
+import { documentKinds, invoiceForGate, isConversationChannel, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRejectionOwner, isRequestBlock, isTaskStatus, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type DocumentKind, type EfileSigner, type Profile, type ProfileUpdate, type QuoteLine, type RequestState, type ServiceLine, type SignatureKind } from "@/lib/types";
 
 function isDocumentKind(value: string): value is DocumentKind {
   return documentKinds.some((item) => item === value);
@@ -152,15 +154,16 @@ export async function saveProfile(_state: ProfileSaveState, formData: FormData):
     return { error: "Choose at least one filing type. A job and a business can both be selected." };
   }
   const taxpayerType = filingTypes.some(isTaxpayerType) ? primaryFilingType(filingTypes) : profile.taxpayerType;
-  const name = String(formData.get("name") ?? "").trim();
-  const phone = String(formData.get("phone") ?? "").trim();
-  const address = String(formData.get("address") ?? "").trim();
-  const city = String(formData.get("city") ?? "").trim();
-  const state = String(formData.get("state") ?? "").trim().toUpperCase();
-  const zip = String(formData.get("zip") ?? "").trim();
-  const spouseName = String(formData.get("spouseName") ?? "").trim();
-  const taxYears = String(formData.get("taxYears") ?? "").trim();
-  const rawTaxId = String(formData.get("taxId") ?? "").trim();
+  const kept = (key: string, current: string) => (formData.has(key) ? String(formData.get(key) ?? "").trim() : current);
+  const name = kept("name", profile.name);
+  const phone = kept("phone", profile.phone);
+  const address = kept("address", profile.address);
+  const city = kept("city", profile.city);
+  const state = kept("state", profile.state).toUpperCase();
+  const zip = kept("zip", profile.zip);
+  const spouseName = kept("spouseName", profile.spouseName);
+  const taxYears = kept("taxYears", profile.taxYears);
+  const rawTaxId = formData.has("taxId") ? String(formData.get("taxId") ?? "").trim() : "";
   const taxDigits = rawTaxId.replace(/\D/g, "");
   if (!name) return { error: "Enter your legal name." };
   if (!address) return { error: "Enter your street address." };
@@ -284,10 +287,90 @@ export async function saveReturnData(_state: DataFormSaveState, formData: FormDa
   } catch {
     return { error: "We could not save this data form. Check the fields and try again." };
   }
+  await draftEngagementInvoice(returnId);
   revalidatePortal();
   revalidatePath(`/portal/data/${returnId}`);
   revalidatePath(`/returns/${profile.id}/${returnId}`);
   redirect(`/portal/documents?return=${returnId}`);
+}
+
+export async function saveClientData(_state: DataFormSaveState, formData: FormData): Promise<DataFormSaveState> {
+  const profile = await requireProfile("client");
+  const store = getStore();
+  const catalog = await store.getFilingCatalog();
+  const types = profile.filingTypes?.length ? profile.filingTypes : [profile.taxpayerType];
+  const chosen = catalog.types.filter((type) => types.includes(type.id));
+  const individual = chosen.some((type) => type.id === "individual" || type.form.replace(/\D/g, "").startsWith("1040")) || profile.taxpayerType === "individual";
+  const business = chosen.some((type) => type.id === "business" || /1120|1065/.test(type.form)) || profile.taxpayerType === "business";
+  const nonprofit = chosen.some((type) => type.id === "nonprofit" || type.form.includes("990")) || profile.taxpayerType === "nonprofit";
+  const name = String(formData.get("name") ?? "").trim();
+  const phone = String(formData.get("phone") ?? "").trim();
+  const address = String(formData.get("address") ?? "").trim();
+  const city = String(formData.get("city") ?? "").trim();
+  const state = String(formData.get("state") ?? "").trim().toUpperCase();
+  const zip = String(formData.get("zip") ?? "").trim();
+  const spouseName = formData.has("spouseName") ? String(formData.get("spouseName") ?? "").trim() : profile.spouseName;
+  const rawTaxId = String(formData.get("taxId") ?? "").trim();
+  const taxDigits = rawTaxId.replace(/\D/g, "");
+  if (!name) return { error: "Enter your legal name." };
+  if (!address) return { error: "Enter your street address." };
+  if (phone.replace(/\D/g, "").length < 10) return { error: "Enter a 10-digit phone number." };
+  if (state && !/^[A-Z]{2}$/.test(state)) return { error: "Use the two-letter state abbreviation." };
+  if (zip && !/^\d{5}(-\d{4})?$/.test(zip)) return { error: "Enter a 5-digit ZIP code." };
+  if (rawTaxId && taxDigits.length !== 9) {
+    return { error: "Enter the 9-digit taxpayer ID, or leave it blank to keep the number on file." };
+  }
+  const formed = intakeFromForm(formData, clientIntake(profile));
+  const problem = intakeError(formed.intake, individual ? "individual" : profile.taxpayerType);
+  if (problem) return { error: problem };
+  if (individual && !nonprofit) {
+    if (!formed.intake.dob) return { error: "Enter your date of birth." };
+    if (!formed.intake.filingStatus) return { error: "Choose a filing status." };
+    if (formed.intake.filingStatus === "mfj" && !spouseName) return { error: "Enter the spouse's name for a joint return." };
+  }
+  if (business) {
+    if (!formed.intake.legalName.trim() || !formed.intake.entityType) return { error: "Enter the business name and entity type." };
+  }
+  const ready = dataFormReady({
+    name,
+    email: profile.email,
+    phone,
+    address,
+    spouseName,
+    taxpayerType: individual ? "individual" : profile.taxpayerType,
+    filingTypes: [individual ? "individual" : "", business ? "business" : "", nonprofit ? "nonprofit" : ""].filter(Boolean),
+    intake: formData.has("addressCurrent") ? formed.intake : { ...formed.intake, returningClient: false },
+  });
+  if (!ready) return { error: "Finish the required answers on your data form." };
+  try {
+    await store.updateProfile(profile.id, {
+      name,
+      phone,
+      address,
+      city,
+      state,
+      zip,
+      taxpayerType: profile.taxpayerType,
+      filingTypes: profile.filingTypes,
+      spouseName,
+      taxYears: profile.taxYears,
+      taxId: taxDigits || undefined,
+      intake: formed.intake,
+      intakeSecretInput: formed.secretInput,
+    });
+    await store.addMessage({
+      profileId: profile.id,
+      authorId: profile.id,
+      authorRole: "client",
+      body: "Data form updated.",
+      kind: "event",
+    });
+  } catch {
+    return { error: "We could not save this data form. Check the fields and try again." };
+  }
+  revalidatePortal();
+  revalidatePath("/portal/profile");
+  redirect("/portal/profile");
 }
 
 function revalidateAvatar(role: Profile["role"]) {
@@ -453,7 +536,16 @@ export async function signDocument(formData: FormData) {
   const fresh = await store.getProfile(profile.id);
   if (!fresh?.name) return;
   const existing = await store.listSignatures(profile.id);
-  if (existing.some((item) => item.kind === kind)) redirect("/portal/signatures");
+  if (existing.some((item) => item.kind === kind)) {
+    if (kind !== "engagement") redirect("/portal/signatures");
+    const open = (await store.listTeamReturns()).filter((item) => item.profileId === profile.id && !item.archivedAt);
+    const uncovered = open.some((item) => {
+      const services = item.services.length > 0 ? item.services : ["tax_return" as const];
+      const covered = item.desk.letterServices ?? ["tax_return" as const];
+      return services.some((service) => !covered.includes(service));
+    });
+    if (!uncovered) redirect("/portal/signatures");
+  }
   const taxId = await store.getTaxId(profile.id);
   const spouseTaxId = String(formData.get("spouseTaxId") ?? "").replace(/\D/g, "");
   const poaParty: PoaParty | null = kind === "poa" ? "taxpayer" : kind === "poa_spouse" ? "spouse" : kind === "poa_business" ? "business" : null;
@@ -509,6 +601,7 @@ export async function signDocument(formData: FormData) {
     bytes: Buffer.from(bytes),
   });
   await syncSignature(signed.id);
+  if (kind === "engagement") await coverEngagementLetter(profile.id);
   await store.addMessage({
     profileId: profile.id,
     authorId: profile.id,
@@ -1071,6 +1164,7 @@ export async function saveFilingCatalog(_state: { error: string | null }, data: 
   const catalog = parseFilingCatalog(parsed);
   const store = getStore();
   const [existing, team] = await Promise.all([store.getFilingCatalog(), store.listTeamReturns()]);
+  if (!parsed || typeof parsed !== "object" || !("serviceCards" in parsed)) catalog.serviceCards = existing.serviceCards;
   const used = new Set(team.map((row) => row.filingTypeId || row.taxpayerType));
   for (const previous of existing.types) {
     if (catalog.types.some((type) => type.id === previous.id)) continue;
@@ -1080,10 +1174,47 @@ export async function saveFilingCatalog(_state: { error: string | null }, data: 
   await store.saveFilingCatalog(catalog);
   revalidatePath("/settings/filings");
   revalidatePath("/settings/pricing");
+  revalidatePath("/portal/services");
   revalidatePath("/portal/documents");
   revalidatePath("/portal/profile");
   revalidatePath("/contacts");
   return { error: null };
+}
+
+export async function saveServiceCardImage(id: string, data: FormData): Promise<{ error: string | null; image: string | null }> {
+  await requireProfile("staff");
+  if (!isServiceCardId(id)) return { error: "That service was not found.", image: null };
+  const file = data.get("image");
+  if (!(file instanceof File) || file.size === 0) return { error: "Choose an image.", image: null };
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const store = getStore();
+  let relative: string;
+  try {
+    relative = await store.saveServiceCardImage({ id, contentType: file.type, bytes });
+    const catalog = await store.getFilingCatalog();
+    catalog.serviceCards = catalog.serviceCards.map((card) => (card.id === id ? { ...card, image: relative } : card));
+    await store.saveFilingCatalog(catalog);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not save that image.", image: null };
+  }
+  revalidatePath("/settings/pricing");
+  revalidatePath("/portal/services");
+  return { error: null, image: relative };
+}
+
+export async function clearServiceCardImage(id: string): Promise<{ error: string | null; image: string | null; imageAlt: string | null }> {
+  await requireProfile("staff");
+  if (!isServiceCardId(id)) return { error: "That service was not found.", image: null, imageAlt: null };
+  const store = getStore();
+  const catalog = await store.getFilingCatalog();
+  const fallback = defaultServiceCards().find((card) => card.id === id);
+  if (!fallback) return { error: "That service was not found.", image: null, imageAlt: null };
+  await store.removeServiceCardImage(id);
+  catalog.serviceCards = catalog.serviceCards.map((card) => (card.id === id ? { ...card, image: fallback.image, imageAlt: fallback.imageAlt } : card));
+  await store.saveFilingCatalog(catalog);
+  revalidatePath("/settings/pricing");
+  revalidatePath("/portal/services");
+  return { error: null, image: fallback.image, imageAlt: fallback.imageAlt };
 }
 
 export async function createTaxReturn(profileId: string, data: FormData) {
@@ -1113,7 +1244,7 @@ export async function moveReturnStage(id: string, revision: number, stage: strin
   if (!isStage(stage)) return { ok: false, error: "That stage is not on the desk." };
   const current = (await getStore().listTeamReturns()).find((row) => row.id === id);
   if (!current || current.revision !== revision) return { ok: false, error: "This return changed. Refresh and try the move again." };
-  const forward = nextStage(current.stage);
+  const forward = nextEngagementStage(current.stage, current.services);
   const back = sendBackTarget(current.stage);
   if (stage !== forward && stage !== back) return { ok: false, error: "Move a return one stage at a time." };
   const context = await gateContext(current.profileId, id);
@@ -1123,7 +1254,7 @@ export async function moveReturnStage(id: string, revision: number, stage: strin
   if (stage === forward) {
     const blocker = advanceBlocker({ ...context, workflow, profile });
     if (blocker) return { ok: false, error: blocker };
-    if (stage === "documents") await seedOrganizer(current.profileId, id, staff.id, current.filingTypeId || current.taxpayerType, current.desk);
+    if (stage === "documents") await seedOrganizer(current.profileId, id, staff.id, current.filingTypeId || current.taxpayerType, current.desk, current.services);
   } else {
     const blocker = sendBackBlocker(current.stage, context.filings);
     if (blocker) return { ok: false, error: blocker };
@@ -1224,8 +1355,96 @@ export async function saveReturnWorkflow(id: string, revision: number, data: For
   if (!saved) redirect(`${returnTo}?conflict=1`);
 }
 
+export async function deleteStaffReturn(id: string, revision: number) {
+  const staff = await requireProfile("staff");
+  const store = getStore();
+  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  if (!current || current.revision !== revision) redirect("/returns?conflict=1");
+  if (shownStage(current) === "canceled") {
+    revalidatePath("/returns");
+    return;
+  }
+  await store.addMessage({
+    profileId: current.profileId,
+    returnId: id,
+    authorId: staff.id,
+    authorRole: "staff",
+    kind: "event",
+    body: `Closed the ${current.taxYear} file.`,
+  });
+  const saved = await store.updateWorkflow(id, {
+    ...current,
+    revision,
+    stage: "canceled",
+    waitingOn: null,
+    nextAction: "The firm closed this file.",
+  });
+  await syncReturn(id);
+  revalidateReturn(current.profileId, id);
+  if (!saved) redirect("/returns?conflict=1");
+}
+
 function selectedServices(data: FormData) {
   return serviceLines.filter((line) => data.getAll("services").includes(line));
+}
+
+function choicesFromForm(data: FormData, current: ServiceChoices): ServiceChoices {
+  const months = Number(data.get("bookkeepingMonths"));
+  const forms = Number(data.get("payrollForms"));
+  return {
+    bookkeepingMonths: data.has("bookkeepingMonths") && Number.isInteger(months) && months >= 1 && months <= 12 ? months : current.bookkeepingMonths,
+    payrollForms: data.has("payrollForms") && Number.isInteger(forms) && forms >= 0 && forms <= 500 ? forms : current.payrollForms,
+    auditRequested: data.has("audit") ? data.getAll("audit").includes("yes") : current.auditRequested,
+  };
+}
+
+async function coverEngagementLetter(profileId: string) {
+  const store = getStore();
+  const returns = (await store.listTeamReturns()).filter((item) => item.profileId === profileId && !item.archivedAt);
+  for (const item of returns) {
+    const services = item.services.length > 0 ? [...item.services] : ["tax_return" as const];
+    await store.updateWorkflow(item.id, { ...item, desk: { ...item.desk, letterServices: services } });
+  }
+}
+
+function postedLines(data: FormData): QuoteLine[] | null {
+  const keys = data.getAll("lineKey").map((value) => String(value));
+  if (keys.length === 0) return null;
+  const labels = data.getAll("lineLabel").map((value) => String(value));
+  const quantities = data.getAll("lineQuantity").map((value) => Number(value));
+  const calculated = data.getAll("lineCalculated").map((value) => Number(value));
+  const amounts = data.getAll("lineAmount").map((value) => amountCents(String(value)));
+  const lines: QuoteLine[] = [];
+  keys.forEach((key, index) => {
+    const amount = amounts[index];
+    const quantity = Number.isInteger(quantities[index]) ? Math.max(1, quantities[index] ?? 1) : 1;
+    const baseline = Number.isInteger(calculated[index]) ? calculated[index] : null;
+    if (amount == null) return;
+    const staff = baseline == null || amount !== baseline;
+    lines.push({
+      key: key.slice(0, 40),
+      label: (labels[index] || "Fee").slice(0, 120),
+      quantity,
+      unitCents: Math.round(amount / quantity),
+      amountCents: amount,
+      source: staff ? "staff" : "calculated",
+      needsPrice: false,
+    });
+  });
+  const extraLabel = String(data.get("extraLabel") ?? "").trim();
+  const extraAmount = amountCents(String(data.get("extraAmount") ?? ""));
+  if (extraLabel && extraAmount != null && extraAmount > 0) {
+    lines.push({
+      key: `staff-${lines.length + 1}`,
+      label: extraLabel.slice(0, 120),
+      quantity: 1,
+      unitCents: extraAmount,
+      amountCents: extraAmount,
+      source: "staff",
+      needsPrice: false,
+    });
+  }
+  return lines;
 }
 
 function amountCents(raw: string): number | null {
@@ -1250,7 +1469,7 @@ async function gateContext(profileId: string, returnId: string) {
   ]);
   const workflow = team.find((row) => row.id === returnId && row.profileId === profileId) ?? null;
   const threads = requestThreads(messages.filter((row) => row.returnId === returnId));
-  return { store, profile, signatures, messages, authorizations, invoice: invoices[0] ?? null, filings, workflow, threads, catalog };
+  return { store, profile, signatures, messages, authorizations, invoice: invoiceForGate(invoices), filings, workflow, threads, catalog };
 }
 
 export async function sendOrganizer(profileId: string, returnId: string) {
@@ -1260,7 +1479,7 @@ export async function sendOrganizer(profileId: string, returnId: string) {
   const item = team.find((row) => row.id === returnId && row.profileId === profileId);
   if (!profile || profile.role !== "client" || !item) throw new Error("Return not found.");
   if (item.stage !== "documents") throw new Error("The organizer is part of document collection.");
-  await seedOrganizer(profileId, returnId, staff.id, item.filingTypeId || item.taxpayerType, item.desk);
+  await seedOrganizer(profileId, returnId, staff.id, item.filingTypeId || item.taxpayerType, item.desk, item.services);
   await syncRequestStage(profileId, returnId);
   revalidateReturn(profileId, returnId);
 }
@@ -1379,6 +1598,24 @@ export async function saveReturnDesk(profileId: string, returnId: string, revisi
   revalidateReturn(profileId, returnId);
 }
 
+export async function setServiceWork(id: string, revision: number, data: FormData) {
+  await requireProfile("staff");
+  const store = getStore();
+  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  if (!current || current.revision !== revision) redirect("/returns?conflict=1");
+  const active = serviceWorkItems(current.services, current.desk.serviceChoices, current.desk.serviceWork);
+  if (active.length === 0) throw new Error("This file has no services to track.");
+  const serviceWork: ServiceWork = {};
+  for (const item of active) {
+    const value = String(data.get(item.id) ?? "");
+    if (!isServiceWorkState(value)) throw new Error("Choose a status for each service.");
+    serviceWork[item.id] = value;
+  }
+  const saved = await store.updateWorkflow(id, { ...current, revision, desk: { ...current.desk, serviceWork } });
+  revalidateReturn(current.profileId, id);
+  if (!saved) redirect(`/returns/${current.profileId}/${id}?conflict=1`);
+}
+
 export async function saveEngagementFacts(id: string, revision: number, data: FormData) {
   await requireProfile("staff");
   const source = String(data.get("source") ?? "");
@@ -1386,7 +1623,21 @@ export async function saveEngagementFacts(id: string, revision: number, data: Fo
   const store = getStore();
   const current = (await store.listTeamReturns()).find((row) => row.id === id);
   if (!current || current.revision !== revision) redirect("/returns?conflict=1");
-  const saved = await store.updateWorkflow(id, { ...current, revision, source, services: selectedServices(data) });
+  const services = selectedServices(data);
+  const choices = choicesFromForm(data, current.desk.serviceChoices);
+  const saved = await store.updateWorkflow(id, {
+    ...current,
+    revision,
+    source,
+    services,
+    desk: {
+      ...current.desk,
+      serviceChoices: choices,
+      serviceSavedAt: services.length > 0 ? new Date().toISOString() : current.desk.serviceSavedAt,
+      serviceWork: mergeServiceWork(services, choices, current.desk.serviceWork),
+    },
+  });
+  if (saved) await draftEngagementInvoice(id);
   revalidateReturn(current.profileId, id);
   if (!saved) redirect(`/returns/${current.profileId}/${id}?conflict=1`);
 }
@@ -1415,9 +1666,9 @@ export async function advanceEngagement(id: string, revision: number, data: Form
     if (lines.length > 0) throw new Error(lines.join(" "));
     desk.reviewedVersion = current.returnVersion;
   }
-  const stage = nextStage(current.stage);
+  const stage = nextEngagementStage(current.stage, current.services);
   if (!stage) throw new Error("This engagement has no further stage.");
-  if (stage === "documents") await seedOrganizer(current.profileId, id, staff.id, current.filingTypeId || current.taxpayerType, current.desk);
+  if (stage === "documents") await seedOrganizer(current.profileId, id, staff.id, current.filingTypeId || current.taxpayerType, current.desk, current.services);
   const messages = await context.store.listMessages(current.profileId);
   const derived = deriveStage({ ...current, stage }, requestThreads(messages.filter((row) => row.returnId === id)));
   const now = new Date().toISOString();
@@ -1540,19 +1791,155 @@ export async function saveInvoiceRecord(profileId: string, returnId: string, dat
   await requireProfile("staff");
   const status = String(data.get("status") ?? "");
   const instructions = String(data.get("instructions") ?? "").trim();
-  const cents = amountCents(String(data.get("amount") ?? ""));
+  const lines = postedLines(data);
+  const cents = lines ? quoteTotal(lines) : amountCents(String(data.get("amount") ?? ""));
   if (!isInvoiceStatus(status) || cents == null || instructions.length > 1000) {
     throw new Error("Enter the fee, the invoice status, and payment instructions.");
   }
   const store = getStore();
   const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
   if (!item) throw new Error("Return not found.");
-  const currentInvoice = (await store.listInvoices(returnId))[0] ?? null;
+  const invoices = await store.listInvoices(returnId);
+  const requestedId = String(data.get("invoiceId") ?? "");
+  const currentInvoice = invoices.find((row) => row.id === requestedId) ?? invoices.find((row) => row.status === "draft") ?? invoices[0] ?? null;
   const connected = await quickBooksConnected();
   const nextStatus = nextInvoiceStatus({ connected, requested: status, current: currentInvoice?.status ?? null });
-  await store.saveInvoice({ returnId, amountCents: cents, status: nextStatus, instructions });
+  if (nextStatus === "sent" && lines && lines.length > 0) {
+    const letterSigned = (await store.listSignatures(profileId)).some((signature) => signature.kind === "engagement");
+    const block = quoteApprovalBlock(lines, item.desk.letterServices, letterSigned);
+    if (block) throw new Error(block);
+  }
+  await store.saveInvoice({
+    id: currentInvoice?.id,
+    returnId,
+    amountCents: cents,
+    status: nextStatus,
+    instructions,
+    lines: lines ?? currentInvoice?.lines ?? [],
+  });
   if (nextStatus !== "waived") await syncInvoiceDraft(returnId);
   revalidateReturn(profileId, returnId);
+}
+
+async function saveServiceContact(profile: Profile, data: FormData) {
+  if (!data.has("address")) return;
+  const name = String(data.get("contactName") ?? "").trim() || profile.name;
+  const phone = String(data.get("phone") ?? "").trim();
+  const address = String(data.get("address") ?? "").trim();
+  const city = String(data.get("city") ?? "").trim();
+  const state = String(data.get("state") ?? "").trim().toUpperCase();
+  const zip = String(data.get("zip") ?? "").trim();
+  const rawTaxId = String(data.get("taxId") ?? "").trim();
+  const taxDigits = rawTaxId.replace(/\D/g, "");
+  if (!name) throw new Error("Enter the legal name.");
+  if (!address) throw new Error("Enter the street address.");
+  if (phone.replace(/\D/g, "").length < 10) throw new Error("Enter a 10-digit phone number.");
+  if (state && !/^[A-Z]{2}$/.test(state)) throw new Error("Use the two-letter state abbreviation.");
+  if (zip && !/^\d{5}(-\d{4})?$/.test(zip)) throw new Error("Enter a 5-digit ZIP code.");
+  if (rawTaxId && taxDigits.length !== 9) throw new Error("Enter the 9-digit taxpayer ID.");
+  if (!rawTaxId && !profile.taxIdLast4) throw new Error("Enter the 9-digit taxpayer ID.");
+  await getStore().updateProfile(profile.id, {
+    name,
+    phone,
+    address,
+    city,
+    state,
+    zip,
+    taxpayerType: profile.taxpayerType,
+    filingTypes: profile.filingTypes,
+    spouseName: profile.spouseName,
+    taxYears: profile.taxYears,
+    taxId: taxDigits || undefined,
+  });
+}
+
+export async function saveServiceEngagement(data: FormData) {
+  const actor = await requireProfile();
+  const store = getStore();
+  const requestedProfile = String(data.get("profileId") ?? "");
+  const profile = actor.role === "staff" && requestedProfile ? await store.getProfile(requestedProfile) : actor;
+  if (!profile || profile.role !== "client") throw new Error("Choose a client.");
+  if (actor.role === "client" && profile.id !== actor.id) throw new Error("Choose a client.");
+  await saveServiceContact(profile, data);
+  const returnId = String(data.get("returnId") ?? "");
+  const services = selectedServices(data);
+  if (services.length === 0) throw new Error("Choose at least one service.");
+  if (services.includes("payroll")) {
+    const forms = Number(data.get("payrollForms"));
+    if (!Number.isInteger(forms) || forms < 1) throw new Error("Enter how many W-2 and 1099 forms payroll filing includes.");
+  }
+  const choices = choicesFromForm(data, emptyServiceChoices());
+  const owned = (await store.listTeamReturns()).filter((item) => item.profileId === profile.id && !item.archivedAt);
+  const current = returnId ? owned.find((item) => item.id === returnId) : null;
+  if (returnId && !current) throw new Error("That engagement was not found.");
+  if (current) {
+    const chosenType = String(data.get("filingType") ?? "");
+    const filingTypeId = services.includes("tax_return") ? chosenType || current.filingTypeId || current.taxpayerType : current.filingTypeId || current.taxpayerType;
+    const taxpayerType = services.includes("tax_return") ? returnTaxpayerType(filingTypeId) : current.taxpayerType;
+    const saved = await store.updateWorkflow(current.id, {
+      ...current,
+      taxpayerType,
+      filingTypeId: filingTypeId || taxpayerType,
+      services,
+      desk: { ...current.desk, serviceChoices: choices, serviceSavedAt: new Date().toISOString(), serviceWork: mergeServiceWork(services, choices, current.desk.serviceWork) },
+    });
+    if (!saved) throw new Error("This engagement changed. Refresh and try again.");
+    await draftEngagementInvoice(current.id);
+    revalidateReturn(profile.id, current.id);
+    if (actor.role === "staff") redirect(`/returns/${profile.id}/${current.id}`);
+    redirect(`/portal/documents?return=${current.id}`);
+  }
+  const entity = String(data.get("entity") ?? "").trim();
+  const year = Number(data.get("year"));
+  const who = String(data.get("who") ?? "");
+  if (!entity || entity.length > 150) throw new Error("Enter who this work is for.");
+  if (!Number.isInteger(year) || year < 1900 || year > 9999) throw new Error("Enter a four-digit year.");
+  if (who !== "person" && who !== "business" && who !== "organization") throw new Error("Choose a person, a business, or an organization.");
+  const filingTypeId = services.includes("tax_return") ? String(data.get("filingType") ?? "") : "";
+  if (services.includes("tax_return") && !filingTypeId) throw new Error("Choose the return type.");
+  const taxpayerType = services.includes("tax_return")
+    ? returnTaxpayerType(filingTypeId)
+    : who === "organization" ? "nonprofit" : who === "business" ? "business" : "individual";
+  const typeId = filingTypeId || taxpayerType;
+  const match = owned.find((item) => item.taxYear === year && item.entity.toLowerCase() === entity.toLowerCase() && (item.filingTypeId || item.taxpayerType) === typeId);
+  if (match) {
+    const merged = serviceLines.filter((line) => match.services.includes(line) || services.includes(line));
+    const nextServices = merged.length > 0 ? merged : services;
+    const saved = await store.updateWorkflow(match.id, {
+      ...match,
+      services: nextServices,
+      desk: { ...match.desk, serviceChoices: choices, serviceSavedAt: new Date().toISOString(), serviceWork: mergeServiceWork(nextServices, choices, match.desk.serviceWork) },
+    });
+    if (!saved) throw new Error("This engagement changed. Refresh and try again.");
+    await draftEngagementInvoice(match.id);
+    revalidateReturn(profile.id, match.id);
+    if (actor.role === "staff") redirect(`/returns/${profile.id}/${match.id}`);
+    redirect(`/portal/documents?return=${match.id}`);
+  }
+  await store.createReturn({
+    profileId: profile.id,
+    taxYear: year,
+    entity,
+    taxpayerType,
+    filingTypeId: typeId,
+    source: actor.role === "client" ? "inquiry" : "inquiry",
+    services,
+  });
+  const opened = (await store.listTeamReturns()).find((item) => item.profileId === profile.id && item.taxYear === year && item.entity.toLowerCase() === entity.toLowerCase() && (item.filingTypeId || item.taxpayerType) === typeId);
+  if (!opened) throw new Error("The engagement could not be opened.");
+  await store.updateWorkflow(opened.id, {
+    ...opened,
+    services,
+    desk: { ...opened.desk, serviceChoices: choices, serviceSavedAt: new Date().toISOString(), serviceWork: mergeServiceWork(services, choices, opened.desk.serviceWork), intakeAnswered: services.includes("tax_return") ? opened.desk.intakeAnswered : true },
+  });
+  await draftEngagementInvoice(opened.id);
+  await syncReturn(opened.id);
+  revalidatePath("/returns");
+  revalidatePath("/portal");
+  revalidatePath("/portal/documents");
+  revalidatePath(`/contacts/${profile.id}`);
+  if (actor.role === "staff") redirect(`/returns/${profile.id}/${opened.id}`);
+  redirect(`/portal/documents?return=${opened.id}`);
 }
 
 export async function createLead(data: FormData) {
@@ -1602,10 +1989,16 @@ export async function openNextYear(profileId: string, returnId: string) {
     source: "returning",
     services: current.services,
   });
-  const opened = (await store.listReturns(profileId)).find((item) => item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
+  const opened = (await store.listTeamReturns()).find((item) => item.profileId === profileId && item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
   if (opened) {
+    await store.updateWorkflow(opened.id, {
+      ...opened,
+      services: current.services,
+      desk: { ...opened.desk, serviceChoices: current.desk.serviceChoices, serviceSavedAt: current.desk.serviceSavedAt, serviceWork: mergeServiceWork(current.services, current.desk.serviceChoices, current.desk.serviceWork, true) },
+    });
     await runEnteredStage(opened.id);
     await syncReturn(opened.id);
+    await draftEngagementInvoice(opened.id);
   }
   await syncClient(profileId);
   const returning = await store.getProfile(profileId);

@@ -2,7 +2,7 @@ import type { FilingNeed, IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
 import { intakeFormsComplete } from "@/lib/intake-forms";
 import { clientOwes, type RequestThread } from "@/lib/request-thread";
-import { filingTypesOf, isTaxpayerType, type DocumentKind, type DocumentRecord, type Profile, type SignatureRecord, type TaxpayerType } from "@/lib/types";
+import { filingTypesOf, isTaxpayerType, type DocumentKind, type DocumentRecord, type Profile, type ServiceLine, type SignatureRecord, type TaxpayerType } from "@/lib/types";
 
 export const seasonStages = ["profile", "scope", "letter", "documents", "ready"] as const;
 export type SeasonStage = (typeof seasonStages)[number];
@@ -34,6 +34,18 @@ const spouseLicense: DocumentRequest = {
   detail: "The spouse's current driver's license or state ID. Asked only when the return has a spouse.",
   required: true,
 };
+
+export function serviceDocumentRequests(): DocumentRequest[] {
+  return [
+    photoId,
+    {
+      kind: "other",
+      title: "Books and statements",
+      detail: "Bank and card statements, or the books those statements support.",
+      required: true,
+    },
+  ];
+}
 
 const priorReturn: DocumentRequest = {
   kind: "prior_return",
@@ -290,6 +302,20 @@ export function seasonFor(
   const missing = scope ? returnStillNeedsDocuments(requests, documents, scope.threads) : missingRequests(requests, documents);
   if (!signed) return "letter";
   if (missing) return "documents";
+  return "ready";
+}
+
+export function serviceSeasonFor(
+  profile: Profile,
+  signatures: SignatureRecord[],
+  documents: DocumentRecord[],
+  threads: RequestThread[],
+  saved: boolean,
+): SeasonStage {
+  if (!profile.name || !profile.address || !profile.phone || !profile.taxIdLast4) return "profile";
+  const letter = signatures.some((signature) => signature.kind === "engagement");
+  if (!saved || !letter) return "letter";
+  if (returnStillNeedsDocuments(serviceDocumentRequests(), documents, threads)) return "documents";
   return "ready";
 }
 
