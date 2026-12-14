@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ActivityIcon, FileTextIcon, FolderOpenIcon, LayoutDashboardIcon, ListChecksIcon, SendIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
+import { ActivityIcon, BriefcaseIcon, FileTextIcon, FolderOpenIcon, LayoutDashboardIcon, ListChecksIcon, SendIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react";
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { isReturnTab, returnTabHref, returnTabs, type ReturnTab } from "@/lib/return-progress";
+import { isReturnTab, returnTabHref, type ReturnTab } from "@/lib/return-progress";
 
 const labels: Record<ReturnTab, string> = {
   overview: "Overview",
+  service: "Service",
   forms: "Forms",
   documents: "Documents",
   preparation: "Preparation",
@@ -18,6 +19,7 @@ const labels: Record<ReturnTab, string> = {
 
 const icons: Record<ReturnTab, LucideIcon> = {
   overview: LayoutDashboardIcon,
+  service: BriefcaseIcon,
   forms: FileTextIcon,
   documents: FolderOpenIcon,
   preparation: ListChecksIcon,
@@ -26,7 +28,7 @@ const icons: Record<ReturnTab, LucideIcon> = {
   activity: ActivityIcon,
 };
 
-export function ReturnTabs({ tab, profileId, returnId }: { tab: ReturnTab; profileId: string; returnId: string }) {
+export function ReturnTabs({ tab, tabs, profileId, returnId }: { tab: ReturnTab; tabs: readonly ReturnTab[]; profileId: string; returnId: string }) {
   const router = useRouter();
   const [requested, setRequested] = useState<ReturnTab | null>(null);
   const shown = requested !== null && requested !== tab ? requested : tab;
@@ -41,7 +43,7 @@ export function ReturnTabs({ tab, profileId, returnId }: { tab: ReturnTab; profi
       }}
     >
       <TabsList variant="line" className="relative h-9 w-full justify-start gap-1 overflow-x-auto">
-        {returnTabs.map((item) => {
+        {tabs.map((item) => {
           const Icon = icons[item];
           return (
             <TabsTrigger key={item} value={item} className="after:hidden">

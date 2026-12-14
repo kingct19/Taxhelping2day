@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { QuickBooksLogo } from "@/components/logos/quickbooks";
 import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
@@ -112,6 +113,7 @@ export function OverviewTab({
   messages,
   authors,
   invoice,
+  notice = null,
   quickBooks = false,
   quickBooksHref = null,
   canSendInvoice = false,
@@ -122,6 +124,7 @@ export function OverviewTab({
   messages: Message[];
   authors: Map<string, string>;
   invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
+  notice?: ReactNode;
   quickBooks?: boolean;
   quickBooksHref?: string | null;
   canSendInvoice?: boolean;
@@ -146,6 +149,8 @@ export function OverviewTab({
   }
 
   return (
+    <div className="grid gap-3">
+      {notice}
     <div className="grid gap-3 lg:grid-cols-2">
       <section className="grid content-start gap-2 rounded-lg border p-3 lg:col-span-2">
         <h2 className="text-sm font-medium">Do this next</h2>
@@ -247,6 +252,7 @@ export function OverviewTab({
           </ul>
         )}
       </section>
+    </div>
     </div>
   );
 }

@@ -1,16 +1,16 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { HeaderFacts } from "@/components/return-workspace/header-facts";
 import { ReturnActions } from "@/components/return-workspace/return-actions";
-import { ServiceWorkPanel } from "@/components/portal/service-work-panel";
-import { shortDate } from "@/lib/return-progress";
+import { ReturnTags } from "@/components/return-workspace/return-tags";
 import { readinessLabel, type Readiness } from "@/lib/return-readiness";
-import { engagementHasTaxReturn, stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
+import { stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
 import { readinessTone } from "@/lib/status-tone";
-import { serviceWorkDetail, serviceWorkStateLabel, serviceWorkTone, type ServiceChoices, type ServiceWorkId, type ServiceWorkState } from "@/lib/return-desk";
+import type { ServiceChoices } from "@/lib/return-desk";
+import type { FirmTag } from "@/lib/automations";
 import type { Invoice, LeadSource, ServiceLine } from "@/lib/types";
 
 type Person = { id: string; name: string };
-type Face = { name: string; avatar: string | null };
 type FormAction = (data: FormData) => Promise<void>;
 
 function initials(name: string) {
@@ -21,19 +21,6 @@ function initials(name: string) {
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
   return letters || "?";
-}
-
-function PersonFace({ person }: { person: Face }) {
-  if (person.name === "Unassigned") return person.name;
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <Avatar size="sm">
-        {person.avatar ? <AvatarImage src={person.avatar} alt="" /> : null}
-        <AvatarFallback>{initials(person.name)}</AvatarFallback>
-      </Avatar>
-      {person.name}
-    </span>
-  );
 }
 
 function waitingLabel(waiting: Exclude<WaitingOn, null>): string {
@@ -54,8 +41,7 @@ export function ReturnHeader({
   avatar = null,
   yearLabel,
   email,
-  preparer,
-  reviewer,
+  reviewerId,
   due,
   stage,
   waitingOn,
@@ -81,15 +67,14 @@ export function ReturnHeader({
   quickBooks = false,
   quickBooksHref = null,
   canSendInvoice = false,
-  work = [],
-  workAction,
+  appliedTags,
+  tagCatalog,
 }: {
   clientName: string;
   avatar?: string | null;
   yearLabel: string;
   email: string;
-  preparer: Face;
-  reviewer: Face;
+  reviewerId: string;
   due: string | null;
   stage: Stage;
   waitingOn: WaitingOn;
@@ -115,8 +100,8 @@ export function ReturnHeader({
   quickBooks?: boolean;
   quickBooksHref?: string | null;
   canSendInvoice?: boolean;
-  work?: { id: ServiceWorkId; label: string; state: ServiceWorkState }[];
-  workAction?: FormAction;
+  appliedTags: FirmTag[];
+  tagCatalog: FirmTag[];
 }) {
   return (
     <header className="grid gap-4">
@@ -132,20 +117,18 @@ export function ReturnHeader({
             {yearLabel}
             {email ? ` · ${email}` : ""}
           </p>
-          <dl className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm leading-none">
-            <div className="flex h-6 items-center gap-1.5">
-              <dt className="text-muted-foreground">Preparer</dt>
-              <dd className="flex items-center"><PersonFace person={preparer} /></dd>
-            </div>
-            <div className="flex h-6 items-center gap-1.5">
-              <dt className="text-muted-foreground">Reviewer</dt>
-              <dd className="flex items-center"><PersonFace person={reviewer} /></dd>
-            </div>
-            <div className="flex h-6 items-center gap-1.5">
-              <dt className="text-muted-foreground">Due</dt>
-              <dd>{due ? shortDate(due) : "No due date"}</dd>
-            </div>
-          </dl>
+          <HeaderFacts
+            teammates={teammates}
+            ownerId={ownerId}
+            reviewerId={reviewerId}
+            due={due ?? ""}
+            nextAction={nextAction}
+            returnHref={`/returns/${profileId}/${returnId}`}
+            revision={revision}
+            action={assignAction}
+          >
+            <ReturnTags returnId={returnId} applied={appliedTags} catalog={tagCatalog} />
+          </HeaderFacts>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -178,21 +161,6 @@ export function ReturnHeader({
         />
       </div>
       </div>
-      {work.length > 0 && workAction ? (
-        <ServiceWorkPanel
-          audience="staff"
-          taxReturn={engagementHasTaxReturn(services)}
-          action={workAction}
-          items={work.map((item) => ({
-            id: item.id,
-            label: item.label,
-            status: serviceWorkStateLabel(item.state),
-            detail: serviceWorkDetail(item.state),
-            tone: serviceWorkTone(item.state),
-            state: item.state,
-          }))}
-        />
-      ) : null}
     </header>
   );
 }

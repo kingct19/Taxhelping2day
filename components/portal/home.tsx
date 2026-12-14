@@ -165,24 +165,29 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <div className="flex flex-col gap-4 p-4">
+      <div className="flex min-w-0 flex-col gap-4 p-4">
         <Card className="shadow-none">
           <CardContent>
             <StageChecklist steps={progress.steps} focus={progress.focus} />
             {rows.length > 0 ? (
-              <ul className="mt-4 grid gap-2">
-                {rows.map((row) => (
-                  <li key={row.item.id}>
-                    <Link href={`/portal/documents?return=${row.item.id}`} className="flex min-h-11 flex-col items-start justify-center gap-1 rounded-lg px-2 py-2 text-sm hover:bg-muted sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                      <span>{row.label}</span>
-                      <span className="flex flex-wrap items-center gap-2">
-                        {sentInvoices.some((invoice) => invoice.returnId === row.item.id) ? <span className="font-medium text-amber-800 dark:text-amber-300">Payment due</span> : null}
-                        <span className="text-muted-foreground">{row.status}</span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <div className="mt-4 max-h-32 overflow-y-auto md:max-h-none md:overflow-x-auto md:overflow-y-visible">
+                <ul className="grid gap-2 md:flex md:w-max">
+                  {rows.map((row) => {
+                    const due = sentInvoices.some((invoice) => invoice.returnId === row.item.id);
+                    return (
+                      <li key={row.item.id} className="md:shrink-0">
+                        <Link href={`/portal/documents?return=${row.item.id}`} className="flex h-12 items-center justify-between gap-3 rounded-lg border px-3 hover:bg-muted md:h-14 md:w-52 md:flex-col md:items-start md:justify-center">
+                          <span className="min-w-0 truncate text-sm font-medium">{row.label}</span>
+                          <span className="shrink-0 truncate text-xs text-muted-foreground md:max-w-full">
+                            {due ? <span className="font-medium text-amber-800 dark:text-amber-300">Payment due · </span> : null}
+                            {row.status}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             ) : null}
           </CardContent>
         </Card>

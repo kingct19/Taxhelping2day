@@ -2,11 +2,11 @@ import { ActivityTab } from "@/components/return-workspace/activity-tab";
 import { DocumentsTab } from "@/components/return-workspace/documents-tab";
 import { FilingTab } from "@/components/return-workspace/filing-tab";
 import { FormsTab } from "@/components/return-workspace/forms-tab";
+import { ServiceWorkPanel, type ServiceWorkView } from "@/components/portal/service-work-panel";
 import { OverviewTab } from "@/components/return-workspace/overview-tab";
 import { PreparationTab } from "@/components/return-workspace/preparation-tab";
 import { ReturnBanner } from "@/components/return-workspace/return-banner";
 import { ReturnHeader } from "@/components/return-workspace/return-header";
-import { ReturnTags } from "@/components/return-workspace/return-tags";
 import { ReturnPanelFade } from "@/components/return-workspace/panel-fade";
 import { ReturnProgress } from "@/components/return-workspace/return-progress";
 import { ReturnTabs } from "@/components/return-workspace/return-tabs";
@@ -20,13 +20,14 @@ import { refreshOpenPackets } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
 import { missingOrganizer, type GateInput } from "@/lib/engagement";
 import { requestThreads } from "@/lib/request-thread";
-import { serviceWorkItems, serviceWorkLabel } from "@/lib/return-desk";
+import { serviceWorkDetail, serviceWorkItems, serviceWorkLabel, serviceWorkStateLabel, serviceWorkTone } from "@/lib/return-desk";
+import type { ServiceCard } from "@/lib/service-cards";
 import { documentEntries } from "@/lib/return-documents";
 import { deliveredReturn } from "@/lib/return-delivery";
-import { advanceOffer, blockerLines, isReturnTab, sendBackOffer, type ReturnTab } from "@/lib/return-progress";
+import { advanceOffer, blockerLines, isReturnTab, sendBackOffer, visibleReturnTabs, type ReturnTab } from "@/lib/return-progress";
 import { getReturnWorkflowState } from "@/lib/return-readiness";
 import { taxpayerTypeLabel } from "@/lib/types";
-import { shownStage } from "@/lib/return-workflow";
+import { engagementHasTaxReturn, shownStage, type Stage } from "@/lib/return-workflow";
 import { firmEmailReady } from "@/lib/integrations/resend";
 import { integrationAlerts, quickBooksConnected, quickBooksInvoiceUrl, refreshQuickBooksInvoice } from "@/lib/integrations/sync";
 import { getStore } from "@/lib/store";
@@ -89,7 +90,16 @@ export default async function ReviewPage({
   const sentDocumentId = deliveredReturn(returnMessages, returnId)?.documentId;
   const sentDocument = sentDocumentId ? documents.find((document) => document.id === sentDocumentId) : null;
   const sentFile = sentDocument ? { id: sentDocument.id, filename: sentDocument.filename } : null;
-  const tab: ReturnTab = isReturnTab(query.tab) ? query.tab : "overview";
+  const work = serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork).map((row) => ({
+    id: row.id,
+    label: serviceWorkLabel(row.id),
+    status: serviceWorkStateLabel(row.state),
+    detail: serviceWorkDetail(row.state),
+    tone: serviceWorkTone(row.state),
+    state: row.state,
+  }));
+  const requestedTab: ReturnTab = isReturnTab(query.tab) ? query.tab : "overview";
+  const tab: ReturnTab = requestedTab === "service" && work.length === 0 ? "overview" : requestedTab;
   const offer = advanceOffer(gate);
   const back = sendBackOffer(gate);
   const workflowState = getReturnWorkflowState(gate);
@@ -148,8 +158,7 @@ export default async function ReviewPage({
         avatar={shownAvatar(client.id, client.avatarPath, client.email, photos)}
         yearLabel={yearLabel}
         email={client.email}
-        preparer={preparerFace}
-        reviewer={reviewerFace}
+        reviewerId={item.reviewerId ?? ""}
         due={item.due}
         stage={stage}
         waitingOn={stage === "canceled" ? null : item.waitingOn}
@@ -175,8 +184,8 @@ export default async function ReviewPage({
         quickBooks={booksConnected}
         quickBooksHref={quickBooksHref}
         canSendInvoice={booksConnected && staff.staffRank === "owner"}
-        work={serviceWorkItems(item.services, item.desk.serviceChoices, item.desk.serviceWork).map((row) => ({ id: row.id, label: serviceWorkLabel(row.id), state: row.state }))}
-        workAction={setServiceWork.bind(null, item.id, item.revision)}
+        appliedTags={firmTags.filter((tag) => returnTags.some((row) => row.returnId === returnId && row.tagId === tag.id))}
+        tagCatalog={firmTags}
       />
       {alerts.length > 0 ? (
         <form action={retryIntegrationPushes} className="grid gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
@@ -189,19 +198,6 @@ export default async function ReviewPage({
           <button type="submit" className="w-fit text-sm font-medium underline">Retry</button>
         </form>
       ) : null}
-      <ReturnTags
-        returnId={returnId}
-        catalog={firmTags}
-        applied={firmTags.filter((tag) => returnTags.some((row) => row.returnId === returnId && row.tagId === tag.id))}
-      />
-      <ReturnBanner
-        stage={stage}
-        blocker={blockerLines(gate)[0] ?? null}
-        advanceAction={offer ? advanceAction : null}
-        advanceLabel={offer?.label ?? null}
-        advanceNeedsNote={offer?.needsNote ?? false}
-        openYearAction={openYearAction}
-      />
       <ReturnProgress
         steps={workflowState.stages}
         operational={stage}
@@ -212,7 +208,7 @@ export default async function ReviewPage({
         quickBooksHref={quickBooksHref}
         canSendInvoice={booksConnected && staff.staffRank === "owner"}
       />
-      <ReturnTabs tab={tab} profileId={profileId} returnId={returnId} />
+      <ReturnTabs tab={tab} tabs={visibleReturnTabs(work.length > 0)} profileId={profileId} returnId={returnId} />
       <ReturnPanelFade panel={tab} mode="wait">
       <ReturnPanel
         tab={tab}
@@ -239,6 +235,13 @@ export default async function ReviewPage({
         advanceAction={advanceAction}
         sendBackAction={sendBackAction}
         openYearAction={openYearAction}
+        stage={stage}
+        blocker={blockerLines(gate)[0] ?? null}
+        offer={offer}
+        work={work}
+        cards={catalog.serviceCards}
+        taxReturn={engagementHasTaxReturn(item.services)}
+        workAction={setServiceWork.bind(null, item.id, item.revision)}
       />
       </ReturnPanelFade>
     </main>
@@ -270,6 +273,13 @@ function ReturnPanel({
   advanceAction,
   sendBackAction,
   openYearAction,
+  stage,
+  blocker,
+  offer,
+  work,
+  cards,
+  taxReturn,
+  workAction,
 }: {
   tab: ReturnTab;
   profileId: string;
@@ -295,6 +305,13 @@ function ReturnPanel({
   advanceAction: (data: FormData) => Promise<void>;
   sendBackAction: (data: FormData) => Promise<void>;
   openYearAction: (() => Promise<void>) | null;
+  stage: Stage;
+  blocker: string | null;
+  offer: { label: string; needsNote: boolean } | null;
+  work: ServiceWorkView[];
+  cards: ServiceCard[];
+  taxReturn: boolean;
+  workAction: (data: FormData) => Promise<void>;
 }) {
   switch (tab) {
     case "overview":
@@ -306,9 +323,38 @@ function ReturnPanel({
           messages={messages}
           authors={authors}
           invoice={invoice}
+          notice={
+            <>
+              <ReturnBanner
+                stage={stage}
+                blocker={blocker}
+                advanceAction={offer ? advanceAction : null}
+                advanceLabel={offer?.label ?? null}
+                advanceNeedsNote={offer?.needsNote ?? false}
+                openYearAction={openYearAction}
+              />
+              <ServiceWorkPanel
+                audience="staff"
+                taxReturn={taxReturn}
+                action={workAction}
+                items={work}
+                cards={cards}
+              />
+            </>
+          }
           quickBooks={quickBooks}
           quickBooksHref={quickBooksHref}
           canSendInvoice={canSendInvoice}
+        />
+      );
+    case "service":
+      return (
+        <ServiceWorkPanel
+          audience="staff"
+          taxReturn={taxReturn}
+          action={workAction}
+          items={work}
+          cards={cards}
         />
       );
     case "forms":

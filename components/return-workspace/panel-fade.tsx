@@ -8,9 +8,10 @@ export function ReturnPanelFade({ panel, children, mode = "popLayout" }: { panel
   const reduce = useReducedMotion();
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       <AnimatePresence mode={mode} initial={false}>
         <motion.div
+          className="min-w-0"
           key={panel}
           initial={reduce ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}

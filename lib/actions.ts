@@ -1301,28 +1301,42 @@ export async function moveReturnStage(id: string, revision: number, stage: strin
   return { ok: true };
 }
 
+function workflowDestination(data: FormData): string {
+  const value = String(data.get("returnTo") ?? "");
+  if (value === "/tasks/table" || value === "/returns") return value;
+  if (/^\/returns\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/i.test(value)) return value;
+  return "/returns";
+}
+
 export async function saveReturnWorkflow(id: string, revision: number, data: FormData) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const owner = String(data.get("owner") ?? "") || null;
-  const due = String(data.get("due") ?? "") || null;
-  const nextAction = String(data.get("nextAction") ?? "").trim();
+  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  const returnTo = workflowDestination(data);
+  if (!current || current.revision !== revision) redirect(`${returnTo}?conflict=1`);
+  const owner = data.has("owner") ? String(data.get("owner") ?? "") || null : current.owner ?? null;
+  const due = data.has("due") ? String(data.get("due") ?? "") || null : current.due ?? null;
+  const nextAction = data.has("nextAction") ? String(data.get("nextAction") ?? "").trim() : current.nextAction;
+  const reviewerId = data.has("reviewer") ? String(data.get("reviewer") ?? "") || null : current.reviewerId ?? null;
   const parsedDate = due && new Date(due + "T00:00:00Z");
   if (nextAction.length > 500 || (parsedDate && (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== due))) {
     throw new Error("Check the due date and the handoff note.");
   }
   if (owner) await requireActiveStaff(owner);
-  const current = (await store.listTeamReturns()).find((row) => row.id === id);
-  const returnTo = data.get("returnTo") === "/tasks/table" ? "/tasks/table" : "/returns";
-  if (!current || current.revision !== revision) redirect(`${returnTo}?conflict=1`);
+  if (reviewerId) await requireActiveStaff(reviewerId);
   const ownerChanged = (current.owner ?? null) !== owner;
   const dueChanged = (current.due ?? null) !== due;
-  const saved = await store.updateWorkflow(id, { ...current, revision, owner, due, nextAction });
-  if (saved && (ownerChanged || dueChanged)) {
+  const reviewerChanged = (current.reviewerId ?? null) !== reviewerId;
+  const saved = await store.updateWorkflow(id, { ...current, revision, owner, due, nextAction, reviewerId });
+  if (saved && (ownerChanged || dueChanged || reviewerChanged)) {
     const parts: string[] = [];
     if (ownerChanged) {
       const person = owner ? await store.getProfile(owner) : null;
       parts.push(owner ? `Assigned preparer ${person?.name || person?.email || "a teammate"}` : "Cleared the preparer");
+    }
+    if (reviewerChanged) {
+      const person = reviewerId ? await store.getProfile(reviewerId) : null;
+      parts.push(reviewerId ? `Assigned reviewer ${person?.name || person?.email || "a teammate"}` : "Cleared the reviewer");
     }
     if (dueChanged) parts.push(due ? `Set the due date to ${due}` : "Cleared the due date");
     const note = `${parts.join(". ")}.`;
@@ -1334,12 +1348,25 @@ export async function saveReturnWorkflow(id: string, revision: number, data: For
       kind: "note",
       body: note,
     });
+    const assigned = (ownerChanged && owner) || (reviewerChanged && reviewerId);
+    const client = assigned ? await store.getProfile(current.profileId) : null;
+    const clientName = client?.name || client?.email || current.entity;
     if (ownerChanged && owner) {
-      const client = await store.getProfile(current.profileId);
       await notifyAssignment({
         staffId: owner,
         actorId: staff.id,
-        clientName: client?.name || client?.email || current.entity,
+        clientName,
+        profileId: current.profileId,
+        returnId: id,
+        year: current.taxYear,
+        entity: current.entity,
+      });
+    }
+    if (reviewerChanged && reviewerId) {
+      await notifyReviewer({
+        staffId: reviewerId,
+        actorId: staff.id,
+        clientName,
         profileId: current.profileId,
         returnId: id,
         year: current.taxYear,

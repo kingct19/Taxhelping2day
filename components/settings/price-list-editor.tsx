@@ -1,69 +1,99 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { clearServiceCardImage, saveFilingCatalog, saveServiceCardImage } from "@/lib/actions";
-import { ServiceOfferCard } from "@/components/portal/service-offer-card";
 import type { FeeSchedule } from "@/lib/fee-schedule";
 import type { FilingCatalog } from "@/lib/filing-catalog";
-import { serviceCardImageSrc, serviceCardPrice, type ServiceCard } from "@/lib/service-cards";
+import { Pencil } from "@/lib/icons";
+import { serviceCardImageSrc, type ServiceCard, type ServiceCardId } from "@/lib/service-cards";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-const groups: { title: string; note?: string; rows: { key: keyof FeeSchedule; label: string; hint?: string }[] }[] = [
+type RateRow = { key: keyof FeeSchedule; label: string; hint?: string };
+type RateGroup = { title?: string; note?: string; rows: RateRow[] };
+
+const sections: { id: ServiceCardId | "other"; groups: RateGroup[] }[] = [
   {
-    title: "Personal returns",
-    note: "A single return includes two W-2s. A joint return includes three.",
-    rows: [
-      { key: "single1040", label: "1040, single", hint: "Includes two W-2s" },
-      { key: "joint1040", label: "1040, joint", hint: "Includes three W-2s" },
-      { key: "extraW2", label: "Each extra W-2" },
-      { key: "schedule", label: "First schedule", hint: "B, C, D, E, or F" },
-      { key: "extraSchedule", label: "Each extra schedule" },
+    id: "tax_return",
+    groups: [
+      {
+        title: "Personal returns",
+        note: "A single return includes two W-2s. A joint return includes three.",
+        rows: [
+          { key: "single1040", label: "1040, single", hint: "Includes two W-2s" },
+          { key: "joint1040", label: "1040, joint", hint: "Includes three W-2s" },
+          { key: "extraW2", label: "Each extra W-2" },
+          { key: "schedule", label: "First schedule", hint: "B, C, D, E, or F" },
+          { key: "extraSchedule", label: "Each extra schedule" },
+        ],
+      },
+      {
+        title: "Business returns",
+        rows: [
+          { key: "form1065", label: "Partnership, Form 1065" },
+          { key: "form1041", label: "Trust or estate, Form 1041" },
+          { key: "form1120s", label: "S corporation, Form 1120-S" },
+          { key: "form1120", label: "C corporation, Form 1120" },
+        ],
+      },
+      {
+        title: "Added to a return",
+        rows: [
+          { key: "state", label: "Each state return" },
+          { key: "extension", label: "Extension" },
+          { key: "complexity", label: "Complexity", hint: "Starting amount" },
+          { key: "itinRenewal", label: "ITIN renewal" },
+          { key: "itinApplication", label: "ITIN application" },
+          { key: "entityFormation", label: "Entity formation", hint: "Starting amount" },
+        ],
+      },
     ],
   },
   {
-    title: "Business returns",
-    rows: [
-      { key: "form1065", label: "Partnership, Form 1065" },
-      { key: "form1041", label: "Trust or estate, Form 1041" },
-      { key: "form1120s", label: "S corporation, Form 1120-S" },
-      { key: "form1120", label: "C corporation, Form 1120" },
-    ],
+    id: "bookkeeping",
+    groups: [{
+      rows: [
+        { key: "bookkeepingLow", label: "Each month, low" },
+        { key: "bookkeepingHigh", label: "Each month, high" },
+      ],
+    }],
   },
   {
-    title: "Added to a return",
-    rows: [
-      { key: "state", label: "Each state return" },
-      { key: "extension", label: "Extension" },
-      { key: "complexity", label: "Complexity", hint: "Starting amount" },
-      { key: "itinRenewal", label: "ITIN renewal" },
-      { key: "itinApplication", label: "ITIN application" },
-      { key: "entityFormation", label: "Entity formation", hint: "Starting amount" },
-      { key: "wageFilingSmall", label: "W-2 and 1099 filing", hint: "1 to 10 forms" },
-      { key: "wageFilingMedium", label: "W-2 and 1099 filing", hint: "11 to 24 forms" },
-      { key: "wageFilingLarge", label: "W-2 and 1099 filing", hint: "25 to 50 forms" },
-    ],
+    id: "payroll",
+    groups: [{
+      rows: [
+        { key: "wageFilingSmall", label: "W-2 and 1099 filing", hint: "1 to 10 forms" },
+        { key: "wageFilingMedium", label: "W-2 and 1099 filing", hint: "11 to 24 forms" },
+        { key: "wageFilingLarge", label: "W-2 and 1099 filing", hint: "25 to 50 forms" },
+      ],
+    }],
   },
   {
-    title: "Year-round services",
-    note: "A bookkeeping quote starts at the low monthly rate. Tax planning and quarterly estimates are flat fees.",
-    rows: [
-      { key: "planning", label: "Tax planning" },
-      { key: "quarterlyEstimates", label: "Quarterly estimates" },
-    ],
+    id: "estimates",
+    groups: [{ rows: [{ key: "quarterlyEstimates", label: "Quarterly estimates" }] }],
   },
   {
-    title: "Other charges",
-    rows: [
-      { key: "lateFee", label: "Late fee", hint: "After 30 days" },
-      { key: "returnedCheck", label: "Returned check" },
-      { key: "storageMonthly", label: "File storage", hint: "Each month" },
-      { key: "bookkeepingLow", label: "Bookkeeping", hint: "Each month, low" },
-      { key: "bookkeepingHigh", label: "Bookkeeping", hint: "Each month, high" },
-      { key: "auditHourly", label: "Audit representation", hint: "Each hour" },
-    ],
+    id: "planning",
+    groups: [{ rows: [{ key: "planning", label: "Tax planning" }] }],
+  },
+  {
+    id: "audit",
+    groups: [{ rows: [{ key: "auditHourly", label: "Each hour, billed after the work" }] }],
+  },
+  {
+    id: "other",
+    groups: [{
+      title: "Other charges",
+      rows: [
+        { key: "lateFee", label: "Late fee", hint: "After 30 days" },
+        { key: "returnedCheck", label: "Returned check" },
+        { key: "storageMonthly", label: "File storage", hint: "Each month" },
+      ],
+    }],
   },
 ];
+
+const rateRows = sections.flatMap((section) => section.groups.flatMap((group) => group.rows));
 
 function dollars(cents: number) {
   return (cents / 100).toFixed(2);
@@ -80,8 +110,80 @@ function toCents(raw: string): number | null {
   return Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
 }
 
+function ServiceCardRow({
+  card,
+  busy,
+  onTitle,
+  onDetail,
+  onReplace,
+  onStock,
+}: {
+  card: ServiceCard;
+  busy: boolean;
+  onTitle: (title: string) => void;
+  onDetail: (detail: string) => void;
+  onReplace: (id: ServiceCard["id"], data: FormData, form: HTMLFormElement) => void;
+  onStock: (id: ServiceCard["id"]) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const stock = card.image.startsWith("/photos/");
+
+  return (
+    <div className="flex items-center gap-4 p-3">
+      <div className="relative h-24 w-36 shrink-0">
+        <img src={serviceCardImageSrc(card)} alt="" className="h-full w-full rounded-lg object-cover" />
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            onReplace(card.id, new FormData(event.currentTarget), event.currentTarget);
+          }}
+        >
+          <input
+            ref={fileRef}
+            type="file"
+            name="image"
+            accept="image/jpeg,image/png,image/webp"
+            required
+            className="sr-only"
+            tabIndex={-1}
+            onChange={(event) => {
+              if (!event.currentTarget.files?.length) return;
+              event.currentTarget.form?.requestSubmit();
+            }}
+          />
+        </form>
+        <button
+          type="button"
+          aria-label={`Replace the ${card.title} image`}
+          disabled={busy}
+          onClick={() => fileRef.current?.click()}
+          className={`absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 text-white transition-opacity focus-visible:opacity-100 disabled:cursor-progress ${busy ? "opacity-100" : "opacity-0 hover:opacity-100"}`}
+        >
+          <Pencil size={18} />
+        </button>
+      </div>
+      <div className="grid min-w-0 flex-1 gap-2">
+        <Input aria-label={`${card.title} title`} value={card.title} maxLength={80} onChange={(event) => onTitle(event.target.value)} />
+        <textarea
+          aria-label={`${card.title} description`}
+          value={card.detail}
+          maxLength={240}
+          rows={2}
+          className="rounded-lg border border-input bg-white px-3 py-2 text-sm dark:bg-background"
+          onChange={(event) => onDetail(event.target.value)}
+        />
+        {stock ? null : (
+          <Button type="button" variant="ghost" size="sm" className="w-fit" disabled={busy} onClick={() => onStock(card.id)}>
+            Use the stock photo
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function PriceListEditor({ catalog }: { catalog: FilingCatalog }) {
-  const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(groups.flatMap((group) => group.rows.map((row) => [row.key, dollars(catalog.rates[row.key])]))));
+  const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(rateRows.map((row) => [row.key, dollars(catalog.rates[row.key])])));
   const [baseline, setBaseline] = useState(text);
   const [cards, setCards] = useState<ServiceCard[]>(catalog.serviceCards);
   const [cardBaseline, setCardBaseline] = useState(catalog.serviceCards);
@@ -92,16 +194,14 @@ export function PriceListEditor({ catalog }: { catalog: FilingCatalog }) {
   const [imagePending, setImagePending] = useState<string | null>(null);
   const dirty = JSON.stringify(text) !== JSON.stringify(baseline) || JSON.stringify(cards) !== JSON.stringify(cardBaseline);
   const rates = { ...catalog.rates };
-  for (const group of groups) {
-    for (const row of group.rows) {
-      const cents = toCents(text[row.key] ?? "");
-      if (cents !== null) rates[row.key] = cents;
-    }
+  for (const row of rateRows) {
+    const cents = toCents(text[row.key] ?? "");
+    if (cents !== null) rates[row.key] = cents;
   }
   const example = rates.joint1040 + rates.schedule + rates.state;
 
   function save() {
-    if (groups.some((group) => group.rows.some((row) => toCents(text[row.key] ?? "") === null))) {
+    if (rateRows.some((row) => toCents(text[row.key] ?? "") === null)) {
       setError("Enter each price in dollars, like 150 or 150.00.");
       setSaved(false);
       return;
@@ -167,95 +267,66 @@ export function PriceListEditor({ catalog }: { catalog: FilingCatalog }) {
         </p>
         <Button type="button" onClick={save} disabled={pending || !dirty}>{pending && !imagePending ? "Saving" : "Save"}</Button>
       </div>
-      <section className="grid gap-3">
-        <div>
-          <h2 className="text-sm font-medium">Services</h2>
-          <p className="text-sm text-muted-foreground">These cards are what a client sees when they add a service. The price comes from the rates below.</p>
-          {imageNotice ? <p role="alert" className="text-sm text-destructive">{imageNotice}</p> : null}
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          {cards.map((card) => (
-            <div key={card.id} className="grid gap-3">
-              <ServiceOfferCard
-                title={card.title}
-                detail={card.detail}
-                imageSrc={serviceCardImageSrc(card)}
-                imageAlt={card.imageAlt}
-                price={serviceCardPrice(card.id, rates)}
-              />
-              <label className="grid gap-1 text-sm">
-                Title
-                <Input
-                  value={card.title}
-                  maxLength={80}
-                  onChange={(event) => {
+      {imageNotice ? <p role="alert" className="text-sm text-destructive">{imageNotice}</p> : null}
+      {sections.map((section) => {
+        const card = section.id === "other" ? null : cards.find((item) => item.id === section.id) ?? null;
+        return (
+          <section key={section.id} className="overflow-hidden rounded-xl border bg-card">
+            {card ? (
+              <div className="border-b">
+                <ServiceCardRow
+                  card={card}
+                  busy={imagePending === card.id}
+                  onTitle={(title) => {
                     setSaved(false);
-                    setCards((current) => current.map((item) => (item.id === card.id ? { ...item, title: event.target.value } : item)));
+                    setCards((current) => current.map((item) => (item.id === card.id ? { ...item, title } : item)));
                   }}
-                />
-              </label>
-              <label className="grid gap-1 text-sm">
-                Detail
-                <textarea
-                  value={card.detail}
-                  maxLength={240}
-                  rows={3}
-                  className="rounded-lg border border-input bg-white px-3 py-2 text-sm"
-                  onChange={(event) => {
+                  onDetail={(detail) => {
                     setSaved(false);
-                    setCards((current) => current.map((item) => (item.id === card.id ? { ...item, detail: event.target.value } : item)));
+                    setCards((current) => current.map((item) => (item.id === card.id ? { ...item, detail } : item)));
                   }}
+                  onReplace={replaceImage}
+                  onStock={useStockPhoto}
                 />
-              </label>
-              <form
-                className="flex flex-wrap items-center gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  replaceImage(card.id, new FormData(event.currentTarget), event.currentTarget);
-                }}
-              >
-                <input type="file" name="image" accept="image/jpeg,image/png,image/webp" required className="text-sm" />
-                <Button type="submit" variant="outline" disabled={imagePending === card.id}>{imagePending === card.id ? "Saving" : "Replace image"}</Button>
-              </form>
-              {card.image.startsWith("/photos/") ? null : (
-                <Button type="button" variant="ghost" disabled={imagePending === card.id} onClick={() => useStockPhoto(card.id)}>Use the stock photo</Button>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-      {groups.map((group) => (
-        <section key={group.title} className="grid gap-2">
-          <div>
-            <h2 className="text-sm font-medium">{group.title}</h2>
-            {group.note ? <p className="text-sm text-muted-foreground">{group.note}</p> : null}
-          </div>
-          <div className="divide-y rounded-xl border bg-card px-4">
-            {group.rows.map((row) => (
-              <label key={row.key} className="flex items-center justify-between gap-4 py-3">
-                <span>
-                  <span className="block text-sm">{row.label}</span>
-                  {row.hint ? <span className="block text-xs text-muted-foreground">{row.hint}</span> : null}
-                </span>
-                <span className="relative w-28 shrink-0">
-                  <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">$</span>
-                  <Input
-                    className="pl-6 text-right tabular-nums"
-                    inputMode="decimal"
-                    aria-label={row.label}
-                    value={text[row.key] ?? ""}
-                    onChange={(event) => {
-                      setSaved(false);
-                      setError(null);
-                      setText((current) => ({ ...current, [row.key]: event.target.value }));
-                    }}
-                  />
-                </span>
-              </label>
+              </div>
+            ) : null}
+            {section.groups.map((group) => (
+              <div key={group.title ?? group.rows[0]?.key} className="border-b last:border-b-0">
+                {group.title ? (
+                  <div className="px-4 pt-3">
+                    <h2 className="text-sm font-medium">{group.title}</h2>
+                    {group.note ? <p className="text-sm text-muted-foreground">{group.note}</p> : null}
+                  </div>
+                ) : null}
+                <div className="divide-y px-4">
+                  {group.rows.map((row) => (
+                    <label key={row.key} className="flex items-center justify-between gap-4 py-3">
+                      <span>
+                        <span className="block text-sm">{row.label}</span>
+                        {row.hint ? <span className="block text-xs text-muted-foreground">{row.hint}</span> : null}
+                      </span>
+                      <span className="relative w-28 shrink-0">
+                        <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">$</span>
+                        <Input
+                          className="pl-6 text-right tabular-nums"
+                          inputMode="decimal"
+                          aria-label={card ? `${card.title}, ${row.label}` : row.label}
+                          value={text[row.key] ?? ""}
+                          onChange={(event) => {
+                            setSaved(false);
+                            setError(null);
+                            setText((current) => ({ ...current, [row.key]: event.target.value }));
+                          }}
+                        />
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
             ))}
-          </div>
-        </section>
-      ))}
+          </section>
+        );
+      })}
     </div>
   );
 }

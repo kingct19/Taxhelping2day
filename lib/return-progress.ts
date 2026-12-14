@@ -4,11 +4,16 @@ import { clientOwes, staffOwes } from "@/lib/request-thread";
 import { nextEngagementStage, sendBackTarget, stageIndex, stages, type Stage } from "@/lib/return-workflow";
 import type { Message } from "@/lib/types";
 
-export const returnTabs = ["overview", "forms", "documents", "preparation", "review", "filing", "activity"] as const;
+export const returnTabs = ["overview", "service", "forms", "documents", "preparation", "review", "filing", "activity"] as const;
 export type ReturnTab = (typeof returnTabs)[number];
 
 export function isReturnTab(value: string | undefined): value is ReturnTab {
   return returnTabs.some((tab) => tab === value);
+}
+
+export function visibleReturnTabs(hasService: boolean): ReturnTab[] {
+  if (hasService) return [...returnTabs];
+  return returnTabs.filter((tab) => tab !== "service");
 }
 
 export const trackSteps = [

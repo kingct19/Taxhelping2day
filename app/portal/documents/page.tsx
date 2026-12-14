@@ -200,7 +200,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         </div>
       </header>
       {selected ? (
-        <div className="grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <div className="grid min-w-0 items-start gap-4 *:min-w-0 lg:grid-cols-[17rem_minmax(0,1fr)]">
           <ReturnList
             selectedId={selected.id}
             items={filings.map((item) => ({
@@ -233,6 +233,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
             counts={{ need: needCount, review: reviewCount, complete: completeCount }}
             intake={intake}
             work={selected.work}
+            cards={catalog.serviceCards}
             taxReturn={selected.taxReturn}
             panels={{
               need: (

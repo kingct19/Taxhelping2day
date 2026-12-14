@@ -68,6 +68,21 @@ export async function deleteTagAction(id: string): Promise<{ error: string | nul
   return { error: null };
 }
 
+export async function createReturnTagAction(returnId: string, name: string): Promise<{ error: string | null }> {
+  await requireProfile("staff");
+  const store = getStore();
+  const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  if (!item) return { error: "Return not found." };
+  const tag = await store.ensureTag(name);
+  if (!tag) return { error: "Use a tag name of 40 characters or fewer." };
+  const saved = await store.addReturnTag(returnId, tag.id);
+  if ("error" in saved) return { error: saved.error };
+  if (saved.created) await runTagChange(returnId, tag.id, "added", saved.createdAt);
+  refresh();
+  revalidatePath(`/returns/${item.profileId}/${returnId}`);
+  return { error: null };
+}
+
 export async function addReturnTagAction(returnId: string, tagId: string): Promise<{ error: string | null }> {
   await requireProfile("staff");
   const store = getStore();
