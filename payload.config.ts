@@ -55,6 +55,7 @@ export default withAccessPolicy(
       }),
       s3Storage({
         enabled: cmsStorageConfigured(),
+        alwaysInsertFields: true,
         collections: {
           media: {
             disablePayloadAccessControl: true,
