@@ -7,10 +7,13 @@ import { intakeBlocker } from "@/lib/engagement";
 import { engagementLetterTitle } from "@/lib/engagement-letter";
 import { signsAutomatically } from "@/lib/assignments";
 import { firmStampFields, signatureFingerprint, type FirmTemplate } from "@/lib/firm-autosign";
+import { letterServices } from "@/lib/letter-services";
 import { letterBeforeIntake } from "@/lib/practice";
 import { bothPartyDocument, bothPartyDocuments, documentApplies, type BothPartyKind } from "@/lib/practice-smartdocs";
 import { requestThreads } from "@/lib/request-thread";
+import { engagementHasTaxReturn } from "@/lib/return-workflow";
 import { prefillValues } from "@/lib/smartdoc-prefill";
+import { reportError } from "@/lib/monitoring";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
 import { taxpayerTypeLabel } from "@/lib/types";
@@ -68,9 +71,10 @@ export async function sendLoadedSmartdoc(template: SendableTemplate, profileId: 
   const [client, returns, assignments] = await Promise.all([store.getProfile(profileId), store.listReturns(profileId), store.getAssignments()]);
   const item = returns.find((row) => row.id === returnId);
   if (!item || client?.role !== "client") return { error: "Choose a client and a return." };
-  if (template.kind === "engagement" && !letterBeforeIntake()) {
-    const [team, catalog] = await Promise.all([store.listTeamReturns(), store.getFilingCatalog()]);
-    const workflow = team.find((row) => row.id === returnId && row.profileId === profileId);
+  const engagement = template.kind === "engagement";
+  const workflow = engagement ? (await store.listTeamReturns(profileId)).find((row) => row.id === returnId && row.profileId === profileId) : undefined;
+  if (engagement && !letterBeforeIntake()) {
+    const catalog = await store.getFilingCatalog();
     if (!workflow || workflow.stage === "lead" || workflow.stage === "onboarding") {
       return { error: "Finish the document review before sending the engagement letter." };
     }
@@ -84,7 +88,8 @@ export async function sendLoadedSmartdoc(template: SendableTemplate, profileId: 
   let remote: RemoteTemplate | null = null;
   try {
     remote = await signingApi(`/templates/${template.docuseal_template_id}`);
-  } catch {
+  } catch (error) {
+    reportError("DocuSeal template lookup failed", error);
     remote = null;
   }
   const party = bothPartyDocument(template.kind);
@@ -116,12 +121,20 @@ export async function sendLoadedSmartdoc(template: SendableTemplate, profileId: 
     zip: client.zip,
     phone: client.phone,
     spouseName: client.spouseName,
+    services: workflow ? letterServices(workflow.services, engagementHasTaxReturn(workflow.services) ? [workflow.filingTypeId || workflow.taxpayerType] : []).services.join(", ") : undefined,
   }) : {};
+  const spouseEmail = client.intake?.spouseEmail.trim().toLowerCase() ?? "";
+  if (template.kind === "poa_spouse" && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(spouseEmail) || spouseEmail === client.email.toLowerCase())) {
+    return { error: "Add the spouse's own email on the data form before sending the spouse's Form 2848." };
+  }
+  const recipient = template.kind === "poa_spouse"
+    ? { name: client.spouseName || client.name, email: spouseEmail }
+    : { name: client.name, email: client.email };
   const { data: packet, error } = await db.from("signing_packets").insert({
     return_id: returnId,
     template_id: template.docuseal_template_id,
     template_ref: template.id,
-    recipient: client.email,
+    recipient: recipient.email,
     sent_at: new Date().toISOString(),
   }).select("id").single();
   if (error) throw error;
@@ -141,8 +154,8 @@ export async function sendLoadedSmartdoc(template: SendableTemplate, profileId: 
       submitters: [
         {
           role: clientRole,
-          name: client.name,
-          email: client.email,
+          name: recipient.name,
+          email: recipient.email,
           external_id: packet.id,
           ...(Object.keys(values).length ? { values } : {}),
         },
@@ -197,11 +210,13 @@ export async function sendLoadedSmartdoc(template: SendableTemplate, profileId: 
             body: `${assignments.signerName}'s saved signature was applied to ${documentName} at ${stamp.signedAt}. The document date is ${stamp.dateLabel} America/Chicago. Signature fingerprint ${fingerprint}.`,
           });
         }
-      } catch {
+      } catch (error) {
+        reportError("Firm signature record failed", error);
         // The document is already signed. A storage miss must not turn that into a failed send.
       }
     }
-  } catch {
+  } catch (error) {
+    reportError("DocuSeal send failed", error);
     const result = await db.from("signing_packets").update({ status: "Verify in DocuSeal" }).eq("id", packet.id).eq("status", "creating");
     if (result.error) throw result.error;
     revalidateSigning(profileId, returnId, template.id);
@@ -258,7 +273,7 @@ export async function sendAutomationDocument(templateId: string, profileId: stri
   const [client, returns] = await Promise.all([store.getProfile(profileId), store.listReturns(profileId)]);
   const item = returns.find((row) => row.id === returnId);
   if (!item || client?.role !== "client") return { error: "Choose a client and a return.", name };
-  if (!documentApplies(template.kind, { taxpayerType: item.taxpayerType, spouseName: client.spouseName })) return { error: null, name, skipped: true };
+  if (!documentApplies(template.kind, { taxpayerType: item.taxpayerType, spouseName: client.spouseName, intake: client.intake })) return { error: null, name, skipped: true };
   const existing = await db.from("signing_packets").select("id").eq("return_id", returnId).eq("template_ref", templateId);
   if (existing.error) return { error: "The document could not be checked.", name };
   if ((existing.data ?? []).length > 0) return { error: null, name };

@@ -19,7 +19,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   Ref,
 } from "react"
-import { cn } from "cn"
+import { cn } from "@/lib/utils"
 
 import { Button } from "@/components/ui/button"
 import { BrushCleaningIcon, Undo2Icon, Redo2Icon, SaveIcon } from "lucide-react"

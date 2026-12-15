@@ -1,8 +1,9 @@
+import { filesJointly } from "@/lib/client-intake";
 import type { FilingNeed, IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
 import { intakeFormsComplete } from "@/lib/intake-forms";
 import { clientOwes, type RequestThread } from "@/lib/request-thread";
-import { filingTypesOf, isTaxpayerType, type DocumentKind, type DocumentRecord, type Profile, type ServiceLine, type SignatureRecord, type TaxpayerType } from "@/lib/types";
+import { corporateFilingType, filingTypesOf, isTaxpayerType, type DocumentKind, type DocumentRecord, type Profile, type ServiceLine, type SignatureRecord, type TaxpayerType } from "@/lib/types";
 
 export const seasonStages = ["profile", "scope", "letter", "documents", "ready"] as const;
 export type SeasonStage = (typeof seasonStages)[number];
@@ -35,7 +36,15 @@ const spouseLicense: DocumentRequest = {
   required: true,
 };
 
-export function serviceDocumentRequests(): DocumentRequest[] {
+export const bankAccessRequest: DocumentRequest = {
+  kind: "other",
+  title: "Bank statements or access",
+  detail: "Upload bank and card statements, add the firm as an accountant user on each account, or send the login through a secure message.",
+  required: true,
+};
+
+export function serviceDocumentRequests(lines: readonly ServiceLine[] = []): DocumentRequest[] {
+  if (lines.includes("bookkeeping")) return [photoId, bankAccessRequest];
   return [
     photoId,
     {
@@ -97,11 +106,11 @@ function scopedDocumentRequests(type: TaxpayerType, needs: FilingNeed[]): Docume
 
 export function scopeHousehold(
   requests: DocumentRequest[],
-  profile: Pick<Profile, "taxpayerType" | "spouseName"> | null | undefined,
+  profile: Pick<Profile, "taxpayerType" | "spouseName" | "intake"> | null | undefined,
   needs: readonly string[] = [],
 ): DocumentRequest[] {
   if (!profile || profile.taxpayerType !== "individual") return requests;
-  const spouse = profile.spouseName.trim().length > 0;
+  const spouse = filesJointly(profile);
   return requests.flatMap((request) => {
     if (request.title === spouseLicense.title && !spouse) return [];
     if (request.title === "Farm records" && !needs.includes("farm")) return [];
@@ -148,15 +157,58 @@ export function standardDocuments(type: TaxpayerType): DocumentRequest[] {
   }
 }
 
+export function corporateDocuments(): DocumentRequest[] {
+  return [
+    { kind: "other", title: "Photo ID of the responsible person", detail: "A current identification card for the officer or partner who signs the return.", required: true },
+    { kind: "other", title: "EIN letter", detail: "The IRS letter that assigned the employer identification number.", required: true },
+    { kind: "other", title: "Entity election", detail: "The IRS acceptance of Form 2553 or Form 8832, if the entity elected S corporation or corporate treatment.", required: false },
+    { kind: "prior_return", title: "Last year's Form 1120, 1120-S, or 1065", detail: "The entity return filed last year. Skip this for a new entity.", required: false },
+    { kind: "other", title: "Profit and loss", detail: "Income and expenses for the year.", required: true },
+    { kind: "other", title: "Balance sheet", detail: "Assets, liabilities, and equity at year end.", required: true },
+    { kind: "other", title: "Owners and ownership", detail: "Each shareholder or partner, their ownership percentage, and any change during the year. Their K-1s come from this.", required: true },
+    { kind: "other", title: "Officer pay and distributions", detail: "Officer wages, guaranteed payments, and owner distributions for the year.", required: false },
+    { kind: "other", title: "Payroll reports", detail: "Quarterly Forms 941 and the year-end W-2 and W-3, if the entity has employees.", required: false },
+    { kind: "other", title: "Fixed asset schedule", detail: "Equipment and other assets bought, sold, or still in use.", required: false },
+    { kind: "other", title: "Loan statements", detail: "Loan balances and interest for the year.", required: false },
+    { kind: "other", title: "Bank and card statements", detail: "Statements for every entity account, if the books are not enough.", required: false },
+  ];
+}
+
+export function builtInDocuments(id: string): DocumentRequest[] {
+  if (isTaxpayerType(id)) return standardDocuments(id);
+  if (id === corporateFilingType) return corporateDocuments();
+  return [];
+}
+
 export type CatalogLists = {
   types: { id: string; documents: DocumentRequest[] }[];
 };
 
+export type DocumentOverrides = { added: DocumentRequest[]; removed: string[] };
+
 export function documentsForId(id: string, catalog?: CatalogLists): DocumentRequest[] {
   const listed = catalog?.types.find((type) => type.id === id)?.documents;
   if (listed) return listed;
-  if (isTaxpayerType(id)) return standardDocuments(id);
-  return [];
+  return builtInDocuments(id);
+}
+
+export function applyDocumentOverrides(requests: DocumentRequest[], overrides?: DocumentOverrides | null): DocumentRequest[] {
+  if (!overrides) return requests;
+  const removed = new Set(overrides.removed);
+  const kept = requests.filter((request) => !removed.has(request.title));
+  const added = overrides.added.filter((request) => !removed.has(request.title) && !kept.some((item) => item.title === request.title));
+  return [...kept, ...added];
+}
+
+export type DocumentSetRow = { title: string; required: boolean; origin: "standard" | "added" | "removed" };
+
+export function documentSetRows(standard: DocumentRequest[], overrides: DocumentOverrides): DocumentSetRow[] {
+  const removed = new Set(overrides.removed);
+  const rows: DocumentSetRow[] = standard.map((request) => ({ title: request.title, required: request.required, origin: removed.has(request.title) ? "removed" : "standard" }));
+  for (const request of overrides.added) {
+    if (!rows.some((row) => row.title === request.title)) rows.push({ title: request.title, required: request.required, origin: "added" });
+  }
+  return rows;
 }
 
 export function documentsForIds(ids: readonly string[], catalog?: CatalogLists): DocumentRequest[] {
@@ -280,13 +332,13 @@ export function seasonFor(
   documents: DocumentRecord[],
   intake: IntakeAnswers = emptyIntake(),
   catalog?: CatalogLists,
-  scope?: { threads: RequestThread[]; filingTypeId: string },
+  scope?: { threads: RequestThread[]; filingTypeId: string; overrides?: DocumentOverrides | null },
   dataReady?: boolean,
 ): SeasonStage {
   if (!profile.name || !profile.address || !profile.taxIdLast4) return "profile";
   if (!intake.answered) return "scope";
   const signed = intakeFormsComplete(profile, signatures, undefined, dataReady);
-  const requests = scopeHousehold(
+  const scoped = scopeHousehold(
     scope
       ? intake.answered
         ? documentsForId(scope.filingTypeId, catalog)
@@ -299,6 +351,7 @@ export function seasonFor(
     profile,
     intake.needs,
   );
+  const requests = applyDocumentOverrides(scoped, scope?.overrides);
   const missing = scope ? returnStillNeedsDocuments(requests, documents, scope.threads) : missingRequests(requests, documents);
   if (!signed) return "letter";
   if (missing) return "documents";
@@ -311,11 +364,12 @@ export function serviceSeasonFor(
   documents: DocumentRecord[],
   threads: RequestThread[],
   saved: boolean,
+  services: readonly ServiceLine[] = [],
+  overrides?: DocumentOverrides | null,
 ): SeasonStage {
   if (!profile.name || !profile.address || !profile.phone || !profile.taxIdLast4) return "profile";
-  const letter = signatures.some((signature) => signature.kind === "engagement");
-  if (!saved || !letter) return "letter";
-  if (returnStillNeedsDocuments(serviceDocumentRequests(), documents, threads)) return "documents";
+  if (!saved || !intakeFormsComplete(profile, signatures, undefined, saved, services)) return "letter";
+  if (returnStillNeedsDocuments(applyDocumentOverrides(serviceDocumentRequests(services), overrides), documents, threads)) return "documents";
   return "ready";
 }
 

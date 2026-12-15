@@ -1,3 +1,5 @@
+import { filesJointly, type Household } from "@/lib/client-intake";
+
 export const bothPartyDocuments = [
   { kind: "engagement", name: "Engagement letter", clientRole: "Client", firmRole: "Tax Accountant", file: "tax-client-engagement.pdf" },
   { kind: "engagement_business", name: "Business engagement letter", clientRole: "Business Owner", firmRole: "Tax Accountant", file: "business-engagement.pdf" },
@@ -27,9 +29,9 @@ export function isFirmSignatureKind(kind: string | null | undefined): kind is Fi
   return firmSignatureDocuments.some((document) => document.kind === kind);
 }
 
-export function documentApplies(kind: string | null | undefined, client: { taxpayerType: string; spouseName: string }): boolean {
+export function documentApplies(kind: string | null | undefined, client: { taxpayerType: string } & Household): boolean {
   if (!isBothPartyKind(kind)) return Boolean(kind);
-  const spouse = client.spouseName.trim().length > 0;
+  const spouse = filesJointly(client);
   const business = client.taxpayerType === "business" || client.taxpayerType === "nonprofit";
   switch (kind) {
     case "payment":

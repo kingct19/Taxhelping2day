@@ -1,5 +1,6 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
+import { canView, isOwnerOrAdmin, lockedMessage, type AccessArea } from "@/lib/access";
 import { runAccepted } from "@/lib/automation-run";
 import { staffEmails } from "@/lib/firm";
 import { staffMayEnter } from "@/lib/teammates";
@@ -45,5 +46,23 @@ export async function requireProfile(role?: Profile["role"]): Promise<Profile> {
     const first = await store.markPortalAccepted(profile.id);
     if (first) await runAccepted(profile.id, false);
   }
+  return profile;
+}
+
+export async function requireSettingsPage(): Promise<Profile> {
+  const profile = await requireProfile("staff");
+  if (!isOwnerOrAdmin(profile)) redirect("/settings/profile");
+  return profile;
+}
+
+export async function requireOwnerOrAdmin(): Promise<Profile> {
+  const profile = await requireProfile("staff");
+  if (!isOwnerOrAdmin(profile)) throw new Error("Only an owner or admin can change practice settings.");
+  return profile;
+}
+
+export async function requireAccess(area: AccessArea): Promise<Profile> {
+  const profile = await requireProfile("staff");
+  if (!canView(profile, area)) throw new Error(lockedMessage(area));
   return profile;
 }

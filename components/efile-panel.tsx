@@ -1,4 +1,4 @@
-import { recordManualEfile, requestSignatures, reviseReturn } from "@/lib/actions";
+import { recordManualEfile, requestSignatures, reviseReturn, sendSpouseEfileLink } from "@/lib/actions";
 import { signerLabel } from "@/lib/next-action";
 import { ReturnSignForm } from "@/components/portal/return-sign-form";
 import type { EfileAuthorization } from "@/lib/types";
@@ -17,6 +17,14 @@ function authorizationCopy(mode: "staff" | "client") {
       return exhaustive;
     }
   }
+}
+
+function SpouseNote({ name }: { name: string }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      {name.trim() || "Your spouse"} signs separately, from the link we email to them. Check that their email is on your data form.
+    </p>
+  );
 }
 
 export function EfilePanel({
@@ -40,14 +48,16 @@ export function EfilePanel({
   if (embedded) {
     return (
       <div className="grid gap-3">
-        {mode === "client" && rows.filter((row) => row.status === "needed").map((row) => (
+        {mode === "client" && rows.filter((row) => row.status === "needed").map((row) => row.signer === "taxpayer" ? (
           <ReturnSignForm
             key={row.signer}
             returnId={returnId}
             signer={row.signer}
             returnVersion={returnVersion}
-            defaultName={row.signer === "spouse" ? signerNames?.spouse ?? "" : signerNames?.taxpayer ?? ""}
+            defaultName={signerNames?.taxpayer ?? ""}
           />
+        ) : (
+          <SpouseNote key={row.signer} name={signerNames?.spouse ?? ""} />
         ))}
         {rows.some((row) => row.status === "signed") && !rows.some((row) => row.status === "needed") ? (
           <p className="text-sm text-muted-foreground">Approved. The firm can e-file this version.</p>
@@ -94,14 +104,21 @@ export function EfilePanel({
           </div>
         </form>
       ))}
-      {mode === "client" && rows.filter((row) => row.status === "needed").map((row) => (
+      {mode === "staff" && rows.some((row) => row.signer === "spouse" && row.status === "needed") && (
+        <form action={sendSpouseEfileLink.bind(null, profileId, returnId)}>
+          <Button type="submit" size="sm" variant="outline">Email the spouse a signing link</Button>
+        </form>
+      )}
+      {mode === "client" && rows.filter((row) => row.status === "needed").map((row) => row.signer === "taxpayer" ? (
         <ReturnSignForm
           key={row.signer}
           returnId={returnId}
           signer={row.signer}
           returnVersion={returnVersion}
-          defaultName={row.signer === "spouse" ? signerNames?.spouse ?? "" : signerNames?.taxpayer ?? ""}
+          defaultName={signerNames?.taxpayer ?? ""}
         />
+      ) : (
+        <SpouseNote key={row.signer} name={signerNames?.spouse ?? ""} />
       ))}
     </section>
   );

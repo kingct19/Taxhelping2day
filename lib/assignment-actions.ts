@@ -2,13 +2,15 @@
 
 import { revalidatePath } from "next/cache";
 import { assignmentsError, autoSignForDocuments, parseAssignments, type PracticeAssignments } from "@/lib/assignments";
+import { isOwnerOrAdmin } from "@/lib/access";
 import { requireProfile } from "@/lib/auth";
 import { listSendableSmartdocs } from "@/lib/smartdoc-delivery";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
 
 export async function saveAssignmentsAction(input: PracticeAssignments): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  const actor = await requireProfile("staff");
+  if (!isOwnerOrAdmin(actor)) return { error: "Only an owner or admin can change assignments." };
   const parsed = parseAssignments(input);
   if (!parsed) return { error: "Enter the firm signer's name and email." };
   const store = getStore();

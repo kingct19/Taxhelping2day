@@ -3,6 +3,7 @@ import path from "path";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { firm } from "@/lib/firm";
 import type { BankMethod, PoaParty } from "@/lib/intake-forms";
+import { auditRepresentationTerms } from "@/lib/letter-services";
 import { taxFormFor, type Profile, type SignatureKind } from "@/lib/types";
 
 const prefix = "topmostSubform[0]";
@@ -35,6 +36,7 @@ export async function buildSignedPdf(input: {
   bank?: { method: BankMethod; bankName: string; routing: string; account: string; accountType: "checking" | "savings" };
   services?: string[];
   retainerRequired?: boolean;
+  auditIncluded?: boolean;
   businessName?: string;
   fee?: FeePermission;
   representativeSignature?: Buffer | null;
@@ -80,6 +82,7 @@ async function buildEngagement(input: {
   userAgent: string;
   services?: string[];
   retainerRequired?: boolean;
+  auditIncluded?: boolean;
   businessName?: string;
 }): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
@@ -98,6 +101,7 @@ async function buildEngagement(input: {
     `This agreement is made on ${input.signedAt.toLocaleDateString("en-US")} between ${firm.legalName} ("Tax Accountant") and ${input.profile.name || "the client"} ("Client")${business ? `, ${business}` : ""}, ${address || "address on file"}.`,
     "The parties agree to the following terms for bookkeeping and tax accounting services. TaxHelping2Day LLC provides the services as an independent contractor, in exchange for fees.",
     `Services: ${services.join(", ")}.`,
+    ...(input.auditIncluded ? [auditRepresentationTerms] : []),
     `${firm.legalName} will follow generally accepted bookkeeping and accounting practices and applicable federal and state law while performing these services.`,
     "Payment or a payment arrangement is due when services are engaged.",
     retainer,

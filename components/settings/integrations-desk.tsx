@@ -3,7 +3,9 @@ import { GoogleDriveLogo } from "@/components/logos/google-drive";
 import { MondayLogo } from "@/components/logos/monday";
 import { QuickBooksLogo } from "@/components/logos/quickbooks";
 import { ResendLogo } from "@/components/logos/resend";
-import { disconnectIntegration, saveGoogleBackupFolder, saveMondayBoard, saveMondayColumns, saveQuickBooksServiceItem, saveResend } from "@/lib/integration-actions";
+import { StripeLogo } from "@/components/logos/stripe";
+import { DisconnectButton } from "@/components/settings/disconnect-button";
+import { saveGoogleBackupFolder, saveMondayBoard, saveMondayColumns, saveQuickBooksServiceItem, saveResend, saveStripeSettings } from "@/lib/integration-actions";
 import { formatFrom } from "@/lib/integrations/resend";
 import type { IntegrationDesk } from "@/lib/integrations/desk";
 import { mondayFields, type MondayField } from "@/lib/integrations/rules";
@@ -12,6 +14,7 @@ import { Button } from "@/components/ui/button";
 const selectClass = "h-9 w-full rounded-lg border border-[#e4e1db] bg-white px-2.5 text-sm dark:border-input dark:bg-background";
 const connectClass = "inline-flex h-9 items-center justify-center rounded-lg bg-[#5f6652] px-3.5 text-sm font-medium text-white transition-colors hover:bg-[#545b48]";
 const quickBooksConnectClass = "inline-flex h-9 items-center justify-center rounded-lg bg-blue-600 px-3.5 text-sm font-medium text-white transition-colors hover:bg-blue-700";
+const stripeConnectClass = "inline-flex h-9 items-center justify-center rounded-lg bg-[#635bff] px-3.5 text-sm font-medium text-white transition-colors hover:bg-[#5249e0]";
 const googleConnectClass = "inline-flex h-9 items-center justify-center rounded-lg bg-[#1a73e8] px-3.5 text-sm font-medium text-white transition-colors hover:bg-[#1765cc]";
 const quietClass = "inline-flex h-9 items-center justify-center rounded-lg border border-[#e4e1db] bg-white px-3.5 text-sm font-medium text-[#44403c] transition-colors hover:bg-[#fafaf8] dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted";
 
@@ -32,11 +35,12 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
         icon={<GoogleDriveLogo title="" className="size-6" />}
         title="Google Drive"
         description="File identity documents and tax-year uploads into a client folder in the firm’s Drive."
-        detail={statusLine(desk.google.configured, desk.google.connected, desk.google.label, "Add the Google client id and secret, then connect.")}
+        detail={statusLine(desk.google.configured, desk.google.connected, desk.google.label, "Add the Google client id and secret, then connect.", desk.google.needsReconnect)}
         action={connectAction({
           owner: desk.owner,
           configured: desk.google.configured,
           connected: desk.google.connected,
+          reconnect: desk.google.needsReconnect,
           href: "/api/integrations/google/start",
           label: "Connect Google",
           provider: "google",
@@ -57,11 +61,12 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
         icon={<MondayLogo title="" className="size-6" />}
         title="Monday"
         description="Send the client name, preparer, status, and return figures to the Sign-Up board."
-        detail={desk.monday.error ?? statusLine(desk.monday.configured, desk.monday.connected, desk.monday.label, "Add the Monday client id and secret, then connect.")}
+        detail={desk.monday.error ?? statusLine(desk.monday.configured, desk.monday.connected, desk.monday.label, "Add the Monday client id and secret, then connect.", desk.monday.needsReconnect)}
         action={connectAction({
           owner: desk.owner,
           configured: desk.monday.configured,
           connected: desk.monday.connected,
+          reconnect: desk.monday.needsReconnect,
           href: "/api/integrations/monday/start",
           label: "Connect Monday",
           provider: "monday",
@@ -102,8 +107,9 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
         detail={desk.quickbooks.error ?? booksDetail(desk)}
         action={connectAction({
           owner: desk.owner,
-          configured: desk.quickbooks.configured,
+          configured: desk.quickbooks.configured && !desk.stripe.connected,
           connected: desk.quickbooks.connected,
+          reconnect: desk.quickbooks.needsReconnect,
           href: "/api/integrations/quickbooks/start",
           label: "Connect QuickBooks",
           provider: "quickbooks",
@@ -125,6 +131,36 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
         ) : null}
       </IntegrationCard>
       <IntegrationCard
+        icon={<StripeLogo title="" className="size-6" />}
+        title="Stripe"
+        description="Use instead of QuickBooks. Invoices are built from the price list, then emailed or charged to the card on file after an owner approves."
+        detail={stripeDetail(desk)}
+        action={connectAction({
+          owner: desk.owner,
+          configured: desk.stripe.configured && !desk.quickbooks.connected,
+          connected: desk.stripe.connected,
+          href: "/api/integrations/stripe/start",
+          label: "Connect with Stripe",
+          provider: "stripe",
+          buttonClass: stripeConnectClass,
+        })}
+      >
+        {desk.owner && desk.stripe.connected ? (
+          <form action={saveStripeSettings} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <label className="grid gap-1 text-sm">
+              Days until an invoice is due
+              <input className={selectClass} name="daysUntilDue" type="number" min={0} max={365} required defaultValue={desk.stripe.daysUntilDue} />
+            </label>
+            <Button type="submit" size="sm">Save</Button>
+          </form>
+        ) : null}
+        {desk.stripe.templateUrl ? (
+          <a className="w-fit text-sm underline underline-offset-4" href={desk.stripe.templateUrl} target="_blank" rel="noreferrer">
+            Edit the invoice logo, footer, and payment methods in Stripe
+          </a>
+        ) : null}
+      </IntegrationCard>
+      <IntegrationCard
         icon={<ResendLogo title="" className="size-6" />}
         title="Email"
         description="Sign in to Resend. Mail goes out from that account."
@@ -133,6 +169,7 @@ export function IntegrationsDesk({ desk }: { desk: IntegrationDesk }) {
           owner: desk.owner,
           configured: desk.resend.configured,
           connected: desk.resend.connected,
+          reconnect: desk.resend.needsReconnect,
           href: "/api/integrations/resend/start",
           label: "Connect Resend",
           provider: "resend",
@@ -205,6 +242,7 @@ function connectAction({
   owner,
   configured,
   connected,
+  reconnect = false,
   href,
   label,
   provider,
@@ -213,6 +251,7 @@ function connectAction({
   owner: boolean;
   configured: boolean;
   connected: boolean;
+  reconnect?: boolean;
   href: string;
   label: string;
   provider: string;
@@ -221,11 +260,12 @@ function connectAction({
   if (!owner) return null;
   if (connected) return <Disconnect provider={provider} />;
   if (!configured) return <span className="inline-flex h-9 items-center rounded-lg bg-[#e7e5e0] px-3.5 text-sm font-medium text-[#a8a29e]">{label}</span>;
-  return <a className={buttonClass} href={href}>{label}</a>;
+  return <a className={buttonClass} href={href}>{reconnect ? "Reconnect" : label}</a>;
 }
 
-function statusLine(configured: boolean, connected: boolean, label: string, missing: string): string | null {
+function statusLine(configured: boolean, connected: boolean, label: string, missing: string, reconnect = false): string | null {
   if (!configured) return missing;
+  if (reconnect) return "The saved sign-in stopped working. Reconnect to resume syncing.";
   if (!connected) return null;
   return label ? `Connected · ${label}` : "Connected";
 }
@@ -253,22 +293,29 @@ function domainWarning(desk: IntegrationDesk): string | null {
 
 function resendDetail(desk: IntegrationDesk): string | null {
   if (!desk.resend.configured) return "Resend sign-in is not set up yet.";
+  if (desk.resend.needsReconnect) return "The Resend sign-in stopped working. Reconnect it. Until then, mail uses the backup key if one is set.";
   if (!desk.resend.connected) return null;
   if (!desk.resend.fromEmail) return "Add the address mail comes from, then save.";
   return `Sending as ${formatFrom(desk.resend)}`;
 }
 
 function booksDetail(desk: IntegrationDesk): string | null {
-  const status = statusLine(desk.quickbooks.configured, desk.quickbooks.connected, desk.quickbooks.label, "Add the Intuit client id and secret, then connect.");
+  if (!desk.quickbooks.connected && desk.stripe.connected) return "Stripe handles invoices now. Disconnect Stripe to use QuickBooks.";
+  const status = statusLine(desk.quickbooks.configured, desk.quickbooks.connected, desk.quickbooks.label, "Add the Intuit client id and secret, then connect.", desk.quickbooks.needsReconnect);
   if (!desk.quickbooks.connected || desk.quickbooks.environment === "production") return status;
   return [status, "Sandbox company."].filter(Boolean).join(" ");
 }
 
+function stripeDetail(desk: IntegrationDesk): string | null {
+  if (!desk.stripe.connected && desk.quickbooks.connected) return "QuickBooks handles invoices now. Disconnect QuickBooks to use Stripe.";
+  const status = statusLine(desk.stripe.configured, desk.stripe.connected, desk.stripe.label, "Add the Stripe secret key and Connect client id, then connect.");
+  if (desk.stripe.webhookMissing) return [status, "Stripe could not register the payment webhook, so paid invoices will not update here. Disconnect and connect again, or set STRIPE_WEBHOOK_SECRET."].filter(Boolean).join(" ");
+  if (!desk.stripe.connected || desk.stripe.livemode) return status;
+  return [status, "Test mode."].filter(Boolean).join(" ");
+}
+
+const providerNames: Record<string, string> = { quickbooks: "QuickBooks", stripe: "Stripe", monday: "Monday", google: "Google Drive", resend: "Resend" };
+
 function Disconnect({ provider }: { provider: string }) {
-  return (
-    <form action={disconnectIntegration}>
-      <input type="hidden" name="provider" value={provider} />
-      <button type="submit" className={quietClass}>Disconnect</button>
-    </form>
-  );
+  return <DisconnectButton provider={provider} name={providerNames[provider] ?? provider} className={quietClass} />;
 }

@@ -1,5 +1,5 @@
 import type { BothPartyKind } from "@/lib/practice-smartdocs";
-import { isStage, stageIndex, stageOrder, stages, type Stage } from "@/lib/return-workflow";
+import { isStage, stageIndex, stages, type Stage } from "@/lib/return-workflow";
 
 export const automationEvents = ["invited", "accepted", "profile_complete", "documents_ready", "efile_signed", "filing_accepted", "return_cancelled"] as const;
 export type AutomationEvent = (typeof automationEvents)[number];

@@ -1,6 +1,6 @@
 import type { Profile } from "@/lib/types";
 
-export const notificationEvents = ["assigned", "reply", "mention", "review", "due", "digest"] as const;
+export const notificationEvents = ["assigned", "reply", "activity", "mention", "review", "due", "digest"] as const;
 export type NotificationEvent = (typeof notificationEvents)[number];
 
 export type NotificationChannel = Record<NotificationEvent, boolean>;
@@ -36,6 +36,7 @@ export function defaultNotificationPrefs(): NotificationPrefs {
     email: {
       assigned: true,
       reply: false,
+      activity: true,
       mention: true,
       review: true,
       due: false,
@@ -44,6 +45,7 @@ export function defaultNotificationPrefs(): NotificationPrefs {
     push: {
       assigned: true,
       reply: true,
+      activity: true,
       mention: true,
       review: true,
       due: true,

@@ -1,5 +1,6 @@
+import { feeRateLabels } from "@/lib/fee-schedule";
 import type { FederalDirection } from "@/lib/return-desk";
-import type { FilingJurisdiction, FilingStatus, InvoiceStatus, RequestBlock, RequestState } from "@/lib/types";
+import type { FilingJurisdiction, FilingStatus, InvoiceStatus, QuoteLine, RequestBlock, RequestState } from "@/lib/types";
 import type { Stage } from "@/lib/return-workflow";
 
 export const mondayFields = ["name", "preparer", "finalStatus", "infoNeeded", "agi", "federal"] as const;
@@ -128,6 +129,73 @@ function encodeColumn(type: string, value: string | number): unknown {
   if (type === "numbers" || type === "numeric") return String(value);
   if (type === "long-text" || type === "long_text") return { text: String(value) };
   return String(value);
+}
+
+export type StripeLineDraft = { key: string; description: string; quantity: number; unitCents: number };
+
+export function stripeLineItems(invoice: { amountCents: number; lines: QuoteLine[] }, fallback: string): StripeLineDraft[] {
+  const priced = invoice.lines.filter((line) => !line.needsPrice && line.amountCents > 0);
+  if (priced.length === 0) {
+    return invoice.amountCents > 0 ? [{ key: "fee", description: fallback, quantity: 1, unitCents: invoice.amountCents }] : [];
+  }
+  return priced.map((line) => {
+    const even = Number.isInteger(line.quantity) && line.quantity >= 1 && line.unitCents * line.quantity === line.amountCents;
+    return {
+      key: line.key,
+      description: line.label.slice(0, 500),
+      quantity: even ? line.quantity : 1,
+      unitCents: even ? line.unitCents : line.amountCents,
+    };
+  });
+}
+
+export function stripeProductFor(lineKey: string): { key: string; name: string } {
+  if (lineKey === "bookkeepingFull") return { key: lineKey, name: "Bookkeeping per month, full service" };
+  const rate = feeRateLabels.find((item) => item.key === lineKey);
+  return rate ? { key: rate.key, name: rate.label } : { key: "custom", name: "Other services" };
+}
+
+export function stripeLinesFingerprint(lines: StripeLineDraft[]): string {
+  return lines.map((line) => `${line.key}:${line.quantity}:${line.unitCents}:${line.description}`).join("|");
+}
+
+export const stripeInvoiceStatuses = ["draft", "open", "paid", "uncollectible", "void"] as const;
+export type StripeInvoiceStatus = (typeof stripeInvoiceStatuses)[number];
+
+export function isStripeInvoiceStatus(value: unknown): value is StripeInvoiceStatus {
+  return stripeInvoiceStatuses.some((status) => status === value);
+}
+
+export function portalStatusFromStripe(status: StripeInvoiceStatus, amountRemaining: number): "draft" | "sent" | "paid" | null {
+  switch (status) {
+    case "draft":
+      return "draft";
+    case "open":
+      return amountRemaining <= 0 ? "paid" : "sent";
+    case "paid":
+      return "paid";
+    case "uncollectible":
+    case "void":
+      return null;
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+const payHosts = ["connect.intuit.com", "invoice.stripe.com", "pay.stripe.com"];
+
+export function customerPayUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    if (!payHosts.includes(url.hostname) && !url.hostname.endsWith(".intuit.com")) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function dataFolderKind(kind: string, returnId: string | null): "data" | "year" {

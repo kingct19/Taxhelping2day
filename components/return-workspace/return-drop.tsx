@@ -1,5 +1,6 @@
 "use client";
 
+import { stageFormFiles } from "@/lib/upload-client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileIcon, UploadIcon } from "lucide-react";
@@ -29,7 +30,7 @@ export function ReturnDrop({ action, compact = false }: { action: (formData: For
     const data = new FormData();
     data.set("file", next);
     try {
-      await action(data);
+      await action(await stageFormFiles(data));
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Upload did not finish.");

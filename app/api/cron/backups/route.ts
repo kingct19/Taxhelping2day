@@ -1,4 +1,6 @@
-import { backupSlot, runBackup } from "@/lib/integrations/backup";
+import { alertBackup, backupSlot, runBackup } from "@/lib/integrations/backup";
+
+export const maxDuration = 300;
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -12,6 +14,7 @@ export async function GET(request: Request) {
     return Response.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "The backup failed.";
+    await alertBackup(`The backup failed: ${message}`);
     return Response.json({ ok: false, error: message }, { status: 500 });
   }
 }

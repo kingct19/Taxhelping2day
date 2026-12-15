@@ -1,12 +1,15 @@
 "use client";
 
+import { uploadAccept } from "@/lib/file-types";
+import { stageFormFiles } from "@/lib/upload-client";
 import { useRef, useState } from "react";
 import { useSavedState } from "@/hooks/use-saved-state";
 import { useRouter } from "next/navigation";
 import { FileIcon, PaperclipIcon, SmileIcon, XIcon, ZapIcon } from "lucide-react";
 import { ComposerShell, type ComposerMode } from "@/components/chat/composer-shell";
 import { sendConversationMessage } from "@/lib/actions";
-import { formatBytes, savedReplies } from "@/lib/inbox-view";
+import { formatBytes } from "@/lib/inbox-view";
+import type { SavedReply } from "@/lib/saved-replies";
 import { Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from "@/components/ui/attachment";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, useCommandQuery } from "@/components/ui/command";
@@ -15,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 const emojis = ["😀", "😂", "😊", "😍", "👍", "🙏", "❤️", "🔥", "✅", "👋", "🎉", "🤔", "🙌", "✨", "👀"];
 
-function SavedReplyList({ onPick }: { onPick: (body: string) => void }) {
+function SavedReplyList({ savedReplies, onPick }: { savedReplies: SavedReply[]; onPick: (body: string) => void }) {
   const query = useCommandQuery().trim().toLowerCase();
   const matches = savedReplies.filter((reply) => `${reply.title} ${reply.body}`.toLowerCase().includes(query));
   if (matches.length === 0) return <CommandEmpty>No saved replies found.</CommandEmpty>;
@@ -31,7 +34,7 @@ function SavedReplyList({ onPick }: { onPick: (body: string) => void }) {
   );
 }
 
-export function ReplyComposer({ conversationId, suggestions }: { conversationId: string; suggestions: string[] }) {
+export function ReplyComposer({ conversationId, suggestions, savedReplies }: { conversationId: string; suggestions: string[]; savedReplies: SavedReply[] }) {
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -66,11 +69,16 @@ export function ReplyComposer({ conversationId, suggestions }: { conversationId:
     formData.set("body", value);
     formData.set("kind", mode === "note" ? "note" : "message");
     for (const file of files) formData.append("files", file);
-    await sendConversationMessage(formData);
-    setValue("");
-    setFiles([]);
-    setPending(false);
-    router.refresh();
+    try {
+      await sendConversationMessage(await stageFormFiles(formData));
+      setValue("");
+      setFiles([]);
+      router.refresh();
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "The message did not send.");
+    } finally {
+      setPending(false);
+    }
   }
 
   const above =
@@ -160,6 +168,7 @@ export function ReplyComposer({ conversationId, suggestions }: { conversationId:
             <CommandInput placeholder="Search saved replies…" />
             <CommandList>
               <SavedReplyList
+                savedReplies={savedReplies}
                 onPick={(body) => {
                   insertText(body);
                   setRepliesOpen(false);
@@ -193,7 +202,7 @@ export function ReplyComposer({ conversationId, suggestions }: { conversationId:
         className="sr-only"
         aria-label="Attach files"
         multiple
-        accept="image/*,.pdf,.doc,.docx,.txt,.zip"
+        accept={uploadAccept}
         onChange={(event) => {
           const picked = Array.from(event.target.files ?? []);
           setFiles((current) => [...current, ...picked].slice(0, 8));

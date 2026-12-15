@@ -20,8 +20,10 @@ export type FeeSchedule = {
   lateFee: number;
   returnedCheck: number;
   storageMonthly: number;
-  bookkeepingLow: number;
-  bookkeepingHigh: number;
+  bookkeepingBasic: number;
+  bookkeepingMid: number;
+  engagementFee: number;
+  cancellationCharge: number;
   auditHourly: number;
   wageFilingSmall: number;
   wageFilingMedium: number;
@@ -49,9 +51,11 @@ export const feeRateLabels: { key: keyof FeeSchedule; label: string }[] = [
   { key: "lateFee", label: "Late fee after 30 days" },
   { key: "returnedCheck", label: "Returned check" },
   { key: "storageMonthly", label: "File storage per month" },
-  { key: "bookkeepingLow", label: "Bookkeeping per month, low" },
-  { key: "bookkeepingHigh", label: "Bookkeeping per month, high" },
-  { key: "auditHourly", label: "Audit representation per hour" },
+  { key: "bookkeepingBasic", label: "Bookkeeping per month, basic" },
+  { key: "bookkeepingMid", label: "Bookkeeping per month, mid" },
+  { key: "engagementFee", label: "Engagement fee" },
+  { key: "cancellationCharge", label: "Kept from the engagement fee on cancellation" },
+  { key: "auditHourly", label: "Court appearances and travel per hour" },
   { key: "wageFilingSmall", label: "W-2 and 1099 filing, 1 to 10" },
   { key: "wageFilingMedium", label: "W-2 and 1099 filing, 11 to 24" },
   { key: "wageFilingLarge", label: "W-2 and 1099 filing, 25 to 50" },
@@ -79,8 +83,10 @@ export function defaultFeeSchedule(): FeeSchedule {
     lateFee: 2500,
     returnedCheck: 5000,
     storageMonthly: 1000,
-    bookkeepingLow: 30000,
-    bookkeepingHigh: 120000,
+    bookkeepingBasic: 15000,
+    bookkeepingMid: 30000,
+    engagementFee: 15000,
+    cancellationCharge: 1500,
     auditHourly: 5000,
     wageFilingSmall: 10000,
     wageFilingMedium: 15000,
@@ -103,7 +109,49 @@ export function parseFeeSchedule(value: unknown): FeeSchedule {
   for (const field of feeRateLabels) {
     next[field.key] = cents(row[field.key], fallback[field.key]);
   }
+  next.cancellationCharge = Math.min(next.cancellationCharge, next.engagementFee);
   return next;
+}
+
+export const bookkeepingTiers = ["basic", "mid", "full"] as const;
+export type BookkeepingTier = (typeof bookkeepingTiers)[number];
+
+export function isBookkeepingTier(value: string): value is BookkeepingTier {
+  return bookkeepingTiers.some((tier) => tier === value);
+}
+
+export function bookkeepingTierLabel(tier: BookkeepingTier): string {
+  switch (tier) {
+    case "basic":
+      return "Basic";
+    case "mid":
+      return "Mid";
+    case "full":
+      return "Full service";
+    default: {
+      const exhaustive: never = tier;
+      return exhaustive;
+    }
+  }
+}
+
+export function bookkeepingTierCents(rates: Pick<FeeSchedule, "bookkeepingBasic" | "bookkeepingMid">, tier: BookkeepingTier): number | null {
+  switch (tier) {
+    case "basic":
+      return rates.bookkeepingBasic;
+    case "mid":
+      return rates.bookkeepingMid;
+    case "full":
+      return null;
+    default: {
+      const exhaustive: never = tier;
+      return exhaustive;
+    }
+  }
+}
+
+export function engagementRefundCents(rates: Pick<FeeSchedule, "cancellationCharge">, paidCents: number): number {
+  return Math.max(0, paidCents - Math.min(rates.cancellationCharge, paidCents));
 }
 
 function entityFee(entity: EntityType, rates: FeeSchedule): number {
@@ -151,6 +199,7 @@ export type QuoteInput = {
   taxpayerType: TaxpayerType;
   intake: ClientIntake;
   bookkeepingMonths: number;
+  bookkeepingTier?: BookkeepingTier;
   payrollForms: number;
 };
 
@@ -185,7 +234,9 @@ export function quoteLines(rates: FeeSchedule, input: QuoteInput): QuoteLine[] {
   }
   if (services.includes("bookkeeping")) {
     const months = input.bookkeepingMonths >= 1 && input.bookkeepingMonths <= 12 ? input.bookkeepingMonths : 12;
-    lines.push(calculatedLine("bookkeeping", `Bookkeeping, ${months} months`, months, rates.bookkeepingLow));
+    const tier = input.bookkeepingTier ?? "basic";
+    const monthly = bookkeepingTierCents(rates, tier);
+    lines.push(calculatedLine("bookkeeping", `Bookkeeping, ${bookkeepingTierLabel(tier).toLowerCase()}, ${months} months`, months, monthly ?? 0, monthly === null));
   }
   if (services.includes("payroll")) lines.push(payrollLine(rates, input.payrollForms));
   if (services.includes("planning")) lines.push(calculatedLine("planning", "Tax planning", 1, rates.planning));

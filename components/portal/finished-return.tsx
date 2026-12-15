@@ -35,10 +35,22 @@ export function FinishedReturn({
           <p className="max-w-xl text-sm text-muted-foreground">The finished return will show here when the firm sends it. Open it, then approve it so the firm can e-file.</p>
         )}
       </div>
-      {ready && fileId ? <ReturnPreview name={filename ?? "Finished return"} src={`/files/documents/${fileId}?preview=1`} /> : null}
+      {ready && fileId ? <ReturnPreview name={filename ?? "Finished return"} src={`/files/documents/${fileId}?preview=1`} downloadHref={`/files/documents/${fileId}`} /> : null}
       {ready && profileId && returnId && returnVersion != null ? (
         <EfilePanel mode="client" embedded profileId={profileId} returnId={returnId} returnVersion={returnVersion} authorizations={authorizations} signerNames={signerNames} />
       ) : null}
+    </section>
+  );
+}
+
+export function FinalReturn({ filename, fileId }: { filename: string; fileId: string }) {
+  return (
+    <section id="finished-return" className="grid gap-3 rounded-xl border px-5 py-4">
+      <div className="grid gap-1">
+        <p className="text-xs font-semibold tracking-[0.14em] uppercase">Final return</p>
+        <p className="max-w-xl text-sm text-muted-foreground">This is the return the firm filed. Download a copy for your records.</p>
+      </div>
+      <ReturnPreview name={filename} src={`/files/documents/${fileId}?preview=1`} downloadHref={`/files/documents/${fileId}`} />
     </section>
   );
 }

@@ -186,7 +186,7 @@ export function ReviewTab({
         <section className="flex flex-col gap-3 rounded-lg border p-3">
           <h2 className="text-sm font-medium">Send the finished return</h2>
           <p className="text-sm text-muted-foreground">Upload the finalized return. The client reviews and approves it in their portal.</p>
-          {sentFile ? <ReturnPreview name={sentFile.filename} src={`/files/documents/${sentFile.id}?preview=1`} /> : null}
+          {sentFile ? <ReturnPreview name={sentFile.filename} src={`/files/documents/${sentFile.id}?preview=1`} downloadHref={`/files/documents/${sentFile.id}`} /> : null}
           <ReturnDrop action={deliverFinalReturn.bind(null, profileId, returnId)} compact={sent} />
         </section>
       )}

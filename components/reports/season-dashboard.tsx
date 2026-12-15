@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { greetingAt } from "@/lib/greeting";
 import { useSavedState } from "@/hooks/use-saved-state";
 import Image from "next/image";
 import Link from "next/link";
@@ -15,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { initials } from "@/lib/inbox-view";
 import type { SeasonStage } from "@/lib/season";
-import { stageIndex, stageOrder, stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
+import { stageIndex, stages, type Stage, type WaitingOn } from "@/lib/return-workflow";
 import { stageTone } from "@/lib/status-tone";
 import { taxpayerTypeLabel, taxpayerTypes, type TaskKind, type TaskStatus, type TaxpayerType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -33,8 +34,8 @@ export type DashboardFile = {
   waitingOn: WaitingOn;
   season: SeasonStage;
   taxpayerType: TaxpayerType;
-  poa: boolean;
-  identity: boolean;
+  poa: boolean | null;
+  identity: boolean | null;
 };
 
 export type DashboardTask = {
@@ -45,6 +46,11 @@ export type DashboardTask = {
 };
 
 type Range = "7d" | "30d" | "90d" | "all";
+
+function missingCount(values: (boolean | null)[]): number | null {
+  if (values.some((value) => value === null)) return null;
+  return values.filter((value) => !value).length;
+}
 
 function isRange(value: unknown): value is Range {
   return value === "7d" || value === "30d" || value === "90d" || value === "all";
@@ -84,13 +90,6 @@ function firstName(name: string) {
   const local = trimmed.includes("@") ? trimmed.split("@")[0] : trimmed;
   const word = local.split(/[\s._-]+/)[0] || "there";
   return word.charAt(0).toUpperCase() + word.slice(1);
-}
-
-function greeting(now: number) {
-  const hour = new Date(now).getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
 }
 
 const seriesConfig = {
@@ -189,8 +188,8 @@ export function SeasonDashboard({ files, tasks, now, name }: { files: DashboardF
   const onStaff = files.filter((file) => file.waitingOn === "staff").length;
   const onClient = files.filter((file) => file.waitingOn === "client").length;
   const notWaiting = files.length - onStaff - onClient;
-  const missingIdentity = files.filter((file) => !file.identity).length;
-  const missingPoa = files.filter((file) => !file.poa).length;
+  const missingIdentity = missingCount(files.map((file) => file.identity));
+  const missingPoa = missingCount(files.map((file) => file.poa));
   const openTaskCount = tasks.filter((task) => task.status === "open").length;
   const delivered = files.filter((file) => file.stage === "delivery" || file.stage === "renewal").length;
   const deskFiles = [...files]
@@ -204,7 +203,7 @@ export function SeasonDashboard({ files, tasks, now, name }: { files: DashboardF
           <Card className="relative col-span-12 shadow-none xl:col-span-8 lg:min-h-48">
             <CardContent className="flex flex-col gap-4 lg:pe-64">
               <div className="flex max-w-md flex-col gap-3">
-                <h1 className="text-2xl font-semibold tracking-tight">{greeting(now)}, {firstName(name)}</h1>
+                <h1 className="text-2xl font-semibold tracking-tight">{greetingAt(new Date(now))}, {firstName(name)}</h1>
                 <p className="text-sm text-muted-foreground">
                   {live === 0
                     ? "No returns are open yet. A lead from Contacts starts the season."
@@ -336,7 +335,7 @@ export function SeasonDashboard({ files, tasks, now, name }: { files: DashboardF
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">Identity</span>
-                    <span className="text-xs text-muted-foreground">{missingIdentity.toLocaleString("en-US")} {missingIdentity === 1 ? "return" : "returns"} not attested</span>
+                    <span className="text-xs text-muted-foreground">{missingIdentity === null ? "Restricted" : `${missingIdentity.toLocaleString("en-US")} ${missingIdentity === 1 ? "return" : "returns"} not attested`}</span>
                   </span>
                 </li>
                 <li className="flex items-center gap-3">
@@ -345,7 +344,7 @@ export function SeasonDashboard({ files, tasks, now, name }: { files: DashboardF
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">Power of attorney</span>
-                    <span className="text-xs text-muted-foreground">{missingPoa.toLocaleString("en-US")} {missingPoa === 1 ? "return" : "returns"} without one</span>
+                    <span className="text-xs text-muted-foreground">{missingPoa === null ? "Restricted" : `${missingPoa.toLocaleString("en-US")} ${missingPoa === 1 ? "return" : "returns"} without one`}</span>
                   </span>
                 </li>
                 <li className="flex items-center gap-3">

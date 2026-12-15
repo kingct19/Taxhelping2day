@@ -22,6 +22,7 @@ export function SmartdocRowActions({
   saved,
   engagement,
   clients,
+  canManage,
 }: {
   id: string;
   name: string;
@@ -29,6 +30,7 @@ export function SmartdocRowActions({
   saved: boolean;
   engagement: boolean;
   clients: SmartdocRecipient[];
+  canManage: boolean;
 }) {
   const [sendOpen, setSendOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -41,9 +43,11 @@ export function SmartdocRowActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuGroup>
-            <DropdownMenuItem nativeButton={false} render={<Link href={`/smartdocs/${id}`} />}>
-              Edit
-            </DropdownMenuItem>
+            {canManage ? (
+              <DropdownMenuItem nativeButton={false} render={<Link href={`/smartdocs/${id}`} />}>
+                Edit
+              </DropdownMenuItem>
+            ) : null}
             {archived ? null : (
               <DropdownMenuItem
                 onClick={() => {
@@ -53,7 +57,7 @@ export function SmartdocRowActions({
                 Send
               </DropdownMenuItem>
             )}
-            {saved && !archived && !engagement ? (
+            {canManage && saved && !archived && !engagement ? (
               <DropdownMenuItem
                 onClick={() => {
                   startTransition(() => {
@@ -67,16 +71,18 @@ export function SmartdocRowActions({
             <DropdownMenuItem nativeButton={false} render={<Link href={`/smartdocs/${id}/completions`} />}>
               Show completions
             </DropdownMenuItem>
-            <DropdownMenuItem
-              variant={archived ? "default" : "destructive"}
-              onClick={() => {
-                startTransition(() => {
-                  void setSmartdocArchived(id, !archived);
-                });
-              }}
-            >
-              {archived ? "Restore" : "Archive"}
-            </DropdownMenuItem>
+            {canManage ? (
+              <DropdownMenuItem
+                variant={archived ? "default" : "destructive"}
+                onClick={() => {
+                  startTransition(() => {
+                    void setSmartdocArchived(id, !archived);
+                  });
+                }}
+              >
+                {archived ? "Restore" : "Archive"}
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>

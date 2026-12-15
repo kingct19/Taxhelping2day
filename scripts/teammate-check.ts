@@ -12,9 +12,10 @@ import {
 
 const owners = ["owner-laura", "owner-you"];
 
+process.env.OWNER_EMAILS = "partner@example.com";
 assert.equal(startingRank("TaxHelping2Day@gmail.com"), "owner");
-assert.equal(startingRank("kingchandler19@gmail.com"), "owner");
-assert.equal(startingRank("chandler@studiosozo.dev"), "staff");
+assert.equal(startingRank("partner@example.com"), "owner");
+assert.equal(startingRank("preparer@example.com"), "staff");
 assert.equal(rankLabel("owner"), "Owner");
 assert.equal(rankLabel("staff"), "Staff");
 assert.equal(statusLabel("active"), "Active");

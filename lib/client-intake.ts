@@ -198,6 +198,13 @@ export function emptyClientIntake(): ClientIntake {
   };
 }
 
+export type Household = { spouseName: string; intake?: Pick<ClientIntake, "filingStatus"> | null };
+
+export function filesJointly(household: Household): boolean {
+  const status = household.intake?.filingStatus;
+  return status ? status === "mfj" : household.spouseName.trim().length > 0;
+}
+
 export function clientIntake(profile: Pick<Profile, "intake"> | null | undefined): ClientIntake {
   return profile?.intake ?? emptyClientIntake();
 }

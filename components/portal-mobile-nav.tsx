@@ -25,12 +25,14 @@ export function DeskNotch({
   actions,
   search,
   account,
+  searchRecords = false,
 }: {
   label: string;
   destinations: NotchDestination[];
   actions: NotchAction[];
   search: DeskSearchItem[];
   account: DeskAccountInfo;
+  searchRecords?: boolean;
 }) {
   const pathname = usePathname();
   const [openPath, setOpenPath] = useState<string | null>(null);
@@ -104,7 +106,7 @@ export function DeskNotch({
                 </Link>
               ))}
               <div className="mt-0.5 flex items-center gap-1 border-t border-border px-1 pt-1.5">
-                <DeskSearch items={search} />
+                <DeskSearch items={search} records={searchRecords} />
                 <ThemeToggle />
                 <span className="ml-auto">
                   <DeskAccount account={account} side="top" />

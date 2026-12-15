@@ -6,6 +6,7 @@ loadEnvConfig(process.cwd());
 const iPhone = { ...devices["iPhone 13"], defaultBrowserType: "chromium" as const, channel: "chrome" };
 const desktop = { ...devices["Desktop Chrome"], channel: "chrome" };
 const clientEmail = process.env.E2E_CLERK_USER_EMAIL;
+const staffAccessReady = Boolean(process.env.E2E_ADMIN_EMAIL && process.env.E2E_STAFF_EMAIL && process.env.E2E_STAFF_RETURN_PATH);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -16,7 +17,7 @@ export default defineConfig({
     baseURL: "http://localhost:3000",
     trace: "on-first-retry",
   },
-  globalSetup: clientEmail ? "./e2e/global.setup.ts" : undefined,
+  globalSetup: clientEmail || staffAccessReady ? "./e2e/global.setup.ts" : undefined,
   webServer: {
     command: "npm run dev",
     url: "http://localhost:3000",
@@ -42,7 +43,7 @@ export default defineConfig({
           },
           {
             name: "client",
-            testMatch: /portal\.spec\.ts/,
+            testMatch: /(portal|journey)\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...desktop,
@@ -51,12 +52,21 @@ export default defineConfig({
           },
           {
             name: "client-mobile",
-            testMatch: /portal\.spec\.ts/,
+            testMatch: /(portal|journey)\.spec\.ts/,
             dependencies: ["setup"],
             use: {
               ...iPhone,
               storageState: "e2e/.auth/client.json",
             },
+          },
+        ]
+      : []),
+    ...(staffAccessReady
+      ? [
+          {
+            name: "staff-access",
+            testMatch: /staff-access\.spec\.ts/,
+            use: desktop,
           },
         ]
       : []),

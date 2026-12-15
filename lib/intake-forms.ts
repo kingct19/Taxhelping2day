@@ -1,6 +1,7 @@
 import { dataFormReady as intakeRecordReady } from "@/lib/client-intake";
 import type { LetterPhase } from "@/lib/engagement";
-import type { Profile, SignatureKind, SignatureRecord } from "@/lib/types";
+import { isBusinessFilingType } from "@/lib/letter-services";
+import { serviceLines, type Profile, type ServiceLine, type SignatureKind, type SignatureRecord } from "@/lib/types";
 
 export const poaParties = ["taxpayer", "spouse", "business"] as const;
 export type PoaParty = (typeof poaParties)[number];
@@ -42,11 +43,51 @@ export function poaPartyLabel(party: PoaParty): string {
   }
 }
 
-export function requiredPoaParties(profile: Pick<Profile, "spouseName" | "taxpayerType">): PoaParty[] {
+export function clientServiceLines(files: readonly { services: readonly ServiceLine[] }[]): ServiceLine[] {
+  const chosen = new Set<ServiceLine>();
+  for (const file of files) {
+    for (const line of file.services.length ? file.services : (["tax_return"] as const)) chosen.add(line);
+  }
+  return serviceLines.filter((line) => chosen.has(line));
+}
+
+export function needsPoa(lines: readonly ServiceLine[]): boolean {
+  return lines.length === 0 || lines.includes("tax_return");
+}
+
+export function requiredPoaParties(profile: Pick<Profile, "spouseName" | "taxpayerType" | "filingTypes">, lines: readonly ServiceLine[] = []): PoaParty[] {
+  if (!needsPoa(lines)) return [];
   const parties: PoaParty[] = ["taxpayer"];
   if (profile.spouseName.trim()) parties.push("spouse");
-  if (profile.taxpayerType === "business") parties.push("business");
+  if (profile.taxpayerType === "business" || profile.filingTypes?.some(isBusinessFilingType)) parties.push("business");
   return parties;
+}
+
+export type IntakeForm = "data" | "bank" | "engagement" | PoaParty;
+
+export function requiredForms(lines: readonly ServiceLine[], profile: Pick<Profile, "spouseName" | "taxpayerType" | "filingTypes">): IntakeForm[] {
+  return ["data", "bank", "engagement", ...requiredPoaParties(profile, lines)];
+}
+
+export function intakeFormLabel(form: IntakeForm): IntakeGap {
+  switch (form) {
+    case "data":
+      return "Data form";
+    case "bank":
+      return "Credit and bank authorization";
+    case "engagement":
+      return "Engagement letter";
+    case "taxpayer":
+      return "Taxpayer power of attorney";
+    case "spouse":
+      return "Spouse power of attorney";
+    case "business":
+      return "LLC power of attorney";
+    default: {
+      const exhaustive: never = form;
+      return exhaustive;
+    }
+  }
 }
 
 export function dataFormReady(profile: Pick<Profile, "name" | "email" | "phone" | "address" | "taxpayerType" | "spouseName" | "filingTypes" | "intake">): boolean {
@@ -59,21 +100,34 @@ export function signedKind(signatures: SignatureRecord[], kind: SignatureKind): 
 
 export type IntakeGap = "Data form" | "Credit and bank authorization" | "Engagement letter" | "Taxpayer power of attorney" | "Spouse power of attorney" | "LLC power of attorney";
 
+function formDone(form: IntakeForm, signatures: SignatureRecord[], letter: LetterPhase | undefined, dataReady: boolean): boolean {
+  switch (form) {
+    case "data":
+      return dataReady;
+    case "bank":
+      return Boolean(signedKind(signatures, "bank"));
+    case "engagement":
+      return Boolean(signedKind(signatures, "engagement") || letter === "signed");
+    case "taxpayer":
+    case "spouse":
+    case "business":
+      return Boolean(signedKind(signatures, poaKind(form)));
+    default: {
+      const exhaustive: never = form;
+      return exhaustive;
+    }
+  }
+}
+
 export function intakeGaps(
   profile: Pick<Profile, "name" | "email" | "phone" | "address" | "spouseName" | "taxpayerType" | "filingTypes" | "intake">,
   signatures: SignatureRecord[],
   letter?: LetterPhase,
   dataReady?: boolean,
+  lines: readonly ServiceLine[] = [],
 ): IntakeGap[] {
-  const gaps: IntakeGap[] = [];
-  if (!(dataReady ?? dataFormReady(profile))) gaps.push("Data form");
-  if (!signedKind(signatures, "bank")) gaps.push("Credit and bank authorization");
-  const letterSigned = Boolean(signedKind(signatures, "engagement") || letter === "signed");
-  if (!letterSigned) gaps.push("Engagement letter");
-  for (const party of requiredPoaParties(profile)) {
-    if (!signedKind(signatures, poaKind(party))) gaps.push(poaPartyLabel(party) as IntakeGap);
-  }
-  return gaps;
+  const ready = dataReady ?? dataFormReady(profile);
+  return requiredForms(lines, profile).filter((form) => !formDone(form, signatures, letter, ready)).map(intakeFormLabel);
 }
 
 export function intakeFormsComplete(
@@ -81,8 +135,9 @@ export function intakeFormsComplete(
   signatures: SignatureRecord[],
   letter?: LetterPhase,
   dataReady?: boolean,
+  lines: readonly ServiceLine[] = [],
 ): boolean {
-  return intakeGaps(profile, signatures, letter, dataReady).length === 0;
+  return intakeGaps(profile, signatures, letter, dataReady, lines).length === 0;
 }
 
 export function intakeFormGap(
@@ -90,8 +145,9 @@ export function intakeFormGap(
   signatures: SignatureRecord[],
   letter?: LetterPhase,
   dataReady?: boolean,
+  lines: readonly ServiceLine[] = [],
 ): string | null {
-  const [gap] = intakeGaps(profile, signatures, letter, dataReady);
+  const [gap] = intakeGaps(profile, signatures, letter, dataReady, lines);
   if (!gap) return null;
   return `Finish the ${gap.toLowerCase()} before preparation.`;
 }

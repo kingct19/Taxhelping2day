@@ -84,7 +84,10 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
   const { shelfId, query } = view;
   const [page, setPage] = useState(0);
   const [corpus, setCorpus] = useState<CorpusFile | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => {
+    const first = shelves.find((item) => item.id === shelfId) ?? shelves[0];
+    return Boolean(first.corpus || first.live || first.pack);
+  });
   const [opinions, setOpinions] = useState<AuthorityRef[]>([]);
   const [listedTotal, setListedTotal] = useState<number | null>(null);
   const [opinionNote, setOpinionNote] = useState("");
@@ -92,12 +95,8 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
   const shelf = shelves.find((item) => item.id === shelfId) ?? shelves[0];
 
   useEffect(() => {
+    if (!shelf.corpus) return;
     let cancelled = false;
-    if (!shelf.corpus) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
     const load = loadCorpus(shelf.corpus);
     load.then((file) => {
       if (cancelled) return;
@@ -110,10 +109,7 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
   }, [shelf.corpus, shelf.id]);
 
   useEffect(() => {
-    if (!shelf.live) {
-      setOpinionNote("");
-      return;
-    }
+    if (!shelf.live) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       setLoading(true);
@@ -145,15 +141,12 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
   }, [page, query, shelf.id, shelf.live]);
 
   useEffect(() => {
-    if (!shelf.pack) {
-      if (!shelf.corpus && !shelf.live) setLoading(false);
-      return;
-    }
+    if (!shelf.pack) return;
     let cancelled = false;
-    setOpinions([]);
-    setListedTotal(null);
-    setLoading(true);
     const timer = setTimeout(() => {
+      setOpinions([]);
+      setListedTotal(null);
+      setLoading(true);
       setOpinionNote("");
       fetch(`/library/pack?name=${encodeURIComponent(shelf.pack ?? "")}&q=${encodeURIComponent(query)}&page=${page}`)
         .then(async (response) => {
@@ -181,6 +174,7 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
     };
   }, [page, query, shelf.id, shelf.pack, shelf.corpus, shelf.live]);
 
+  const busy = loading && Boolean(shelf.corpus || shelf.live || shelf.pack);
   const serverPaged = shelf.live === "orders" || Boolean(shelf.pack);
   const items = shelf.pack || shelf.live ? opinions : shelf.corpus ? (corpus?.items ?? []) : (shelf.items ?? []);
   const filtered = useMemo(() => {
@@ -200,9 +194,14 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
     setView({ shelfId: id, query: "" });
     setPage(0);
     setReadingHref("");
-    if (shelves.find((item) => item.id === id)?.corpus !== shelf.corpus) {
+    const next = shelves.find((item) => item.id === id) ?? shelves[0];
+    if (next.corpus !== shelf.corpus) {
       setCorpus(null);
     }
+    setOpinions([]);
+    setListedTotal(null);
+    setOpinionNote("");
+    setLoading(Boolean(next.corpus || next.live || next.pack));
   }
 
   function canCopy(href: string) {
@@ -289,7 +288,7 @@ export function AuthorityBrowser({ firm }: { firm: AuthorityRef[] }) {
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            {loading ? "Loading the official list…" : opinionNote ? opinionNote : totalCount === 0 ? (shelf.live || shelf.pack ? "No matching documents." : "No matching sections.") : `${from}–${to} of ${totalCount.toLocaleString("en-US")}`}
+            {busy ? "Loading the official list…" : opinionNote ? opinionNote : totalCount === 0 ? (shelf.live || shelf.pack ? "No matching documents." : "No matching sections.") : `${from}–${to} of ${totalCount.toLocaleString("en-US")}`}
           </p>
         </div>
         <div className="min-h-0 flex-1 overflow-auto">

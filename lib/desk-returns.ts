@@ -1,4 +1,3 @@
-import { runDueAutomations } from "@/lib/automation-run";
 import { clerkPhotosByEmail, shownAvatar } from "@/lib/clerk-photos";
 import { advanceBlocker, sendBackBlocker } from "@/lib/engagement";
 import { staffNext } from "@/lib/next-action";
@@ -43,7 +42,6 @@ function todayStamp() {
 }
 
 export async function loadDeskReturns(): Promise<DeskReturn[]> {
-  await runDueAutomations();
   const store = getStore();
   const [returns, profiles, filings, authorizations, invoices, catalog, returnTags, firmTags] = await Promise.all([
     store.listTeamReturns(),

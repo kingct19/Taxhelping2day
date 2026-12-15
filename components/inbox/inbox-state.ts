@@ -1,6 +1,7 @@
 import type { StaffStatus } from "@/lib/teammates";
 import type { Conversation, ConversationPatch, Message } from "@/lib/types";
 import type { InboxFilter, SortOption } from "@/lib/inbox-view";
+import type { SavedReply } from "@/lib/saved-replies";
 
 export type InboxFile = {
   id: string;
@@ -36,7 +37,13 @@ export type InboxConversation = Conversation & {
   contactLocation: string;
   messages: Message[];
   files: InboxFile[];
+  messageCount?: number;
+  loaded?: boolean;
 };
+
+export function messageCountOf(conversation: InboxConversation) {
+  return conversation.messageCount ?? conversation.messages.length;
+}
 
 export type InboxDeskData = {
   currentUserId: string;
@@ -47,6 +54,7 @@ export type InboxDeskData = {
   tasks: InboxTaskLink[];
   conversations: InboxConversation[];
   catalogTags: string[];
+  savedReplies: SavedReply[];
 };
 
 export type InboxState = {
@@ -67,7 +75,8 @@ export type InboxAction =
   | { type: "select"; id: string | null }
   | { type: "sidebar"; open: boolean }
   | { type: "details"; open: boolean }
-  | { type: "patch"; id: string; patch: ConversationPatch };
+  | { type: "patch"; id: string; patch: ConversationPatch }
+  | { type: "thread"; id: string; messages: Message[]; files: InboxFile[] };
 
 function markRead(conversation: InboxConversation): InboxConversation {
   return {
@@ -101,7 +110,11 @@ export function inboxReducer(state: InboxState, action: InboxAction): InboxState
     case "sync":
       return {
         ...state,
-        conversations: action.conversations,
+        conversations: action.conversations.map((next) => {
+          const previous = state.conversations.find((conversation) => conversation.id === next.id);
+          if (!previous || previous.loaded === false || messageCountOf(previous) !== messageCountOf(next)) return next;
+          return { ...next, messages: previous.messages, files: previous.files, loaded: previous.loaded };
+        }),
         selectedId: state.selectedId && action.conversations.some((conversation) => conversation.id === state.selectedId) ? state.selectedId : null,
       };
     case "filter":
@@ -125,6 +138,15 @@ export function inboxReducer(state: InboxState, action: InboxAction): InboxState
         ...state,
         conversations: state.conversations.map((conversation) =>
           conversation.id === action.id ? { ...conversation, ...action.patch, updatedAt: new Date().toISOString() } : conversation,
+        ),
+      };
+    case "thread":
+      return {
+        ...state,
+        conversations: state.conversations.map((conversation) =>
+          conversation.id === action.id
+            ? { ...conversation, messages: action.messages, files: action.files, messageCount: action.messages.length, loaded: true }
+            : conversation,
         ),
       };
     default: {

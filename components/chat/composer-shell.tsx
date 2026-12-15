@@ -72,6 +72,7 @@ export function ComposerShell({
           value={value}
           onChange={(event) => onValueChange(event.target.value)}
           onKeyDown={onKeyDown}
+          aria-label={note ? "Internal note" : "Reply"}
           placeholder={note ? "Add an internal note. The client does not see this." : "Write a reply…"}
           className="max-h-40 min-h-16 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 md:min-h-20 dark:bg-transparent"
         />

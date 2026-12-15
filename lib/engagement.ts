@@ -1,7 +1,7 @@
 import { returnDataFormReady } from "@/lib/data-wizard";
 import { intakeFormGap } from "@/lib/intake-forms";
 import type { CatalogLists, SeasonStage } from "@/lib/season";
-import { documentRequests, documentsForId, scopeHousehold, serviceDocumentRequests } from "@/lib/season";
+import { applyDocumentOverrides, documentRequests, documentsForId, scopeHousehold, serviceDocumentRequests } from "@/lib/season";
 import type { ReturnDesk } from "@/lib/return-desk";
 import type { TeamReturn, Workflow } from "@/lib/return-workflow";
 import { engagementHasTaxReturn, nextEngagementStage, sendBackTarget } from "@/lib/return-workflow";
@@ -32,25 +32,28 @@ export function isOrganizerItem(body: string, title: string): boolean {
   return body === title || body.startsWith(`Organizer: ${title}.`);
 }
 
+export type RequestDesk = Pick<ReturnDesk, "intakeAnswered" | "filingNeeds"> & Partial<Pick<ReturnDesk, "documentOverrides">>;
+
 export function requestsFor(
   type: string,
-  desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">,
+  desk?: RequestDesk,
   catalog?: CatalogLists,
-  profile?: Pick<Profile, "taxpayerType" | "spouseName">,
+  profile?: Pick<Profile, "taxpayerType" | "spouseName" | "intake">,
   services?: readonly ServiceLine[],
 ) {
-  if (services && services.length > 0 && !services.includes("tax_return")) return serviceDocumentRequests();
+  if (services && services.length > 0 && !services.includes("tax_return")) return applyDocumentOverrides(serviceDocumentRequests(services), desk?.documentOverrides);
   const base = desk?.intakeAnswered ? documentsForId(type, catalog) : isTaxpayerType(type) ? documentRequests(type) : [];
-  return scopeHousehold(base, profile ?? (isTaxpayerType(type) ? { taxpayerType: type, spouseName: "" } : null), desk?.filingNeeds ?? []);
+  const scoped = scopeHousehold(base, profile ?? (isTaxpayerType(type) ? { taxpayerType: type, spouseName: "" } : null), desk?.filingNeeds ?? []);
+  return applyDocumentOverrides(scoped, desk?.documentOverrides);
 }
 
 export function intakeBlocker(
   type: string,
   threads: RequestThread[],
-  desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">,
+  desk?: RequestDesk,
   until = "preparation",
   catalog?: CatalogLists,
-  profile?: Pick<Profile, "taxpayerType" | "spouseName">,
+  profile?: Pick<Profile, "taxpayerType" | "spouseName" | "intake">,
   services?: readonly ServiceLine[],
 ): string | null {
   const required = requestsFor(type, desk, catalog, profile, services).filter((item) => item.required);
@@ -64,7 +67,7 @@ export function intakeBlocker(
   return null;
 }
 
-export function missingOrganizer(type: string, threads: RequestThread[], desk?: Pick<ReturnDesk, "intakeAnswered" | "filingNeeds">, catalog?: CatalogLists, profile?: Pick<Profile, "taxpayerType" | "spouseName">, services?: readonly ServiceLine[]): string[] {
+export function missingOrganizer(type: string, threads: RequestThread[], desk?: RequestDesk, catalog?: CatalogLists, profile?: Pick<Profile, "taxpayerType" | "spouseName" | "intake">, services?: readonly ServiceLine[]): string[] {
   return requestsFor(type, desk, catalog, profile, services)
     .filter((request) => request.required && !threads.some((thread) => isOrganizerItem(thread.root.body, request.title)))
     .map((request) => request.title);
@@ -92,12 +95,9 @@ export function advanceBlocker(input: GateInput): string | null {
       const until = serviceOnly ? "the work begins" : "preparation";
       const intake = intakeBlocker(workflow.filingTypeId || workflow.taxpayerType, threads, workflow.desk, until, input.catalog, profile, workflow.services);
       if (intake) return intake;
-      if (!serviceOnly) {
-        const forms = intakeFormGap(profile, signatures, input.letter, returnDataFormReady(profile, workflow.desk, workflow.taxpayerType));
-        if (forms) return forms;
-      } else if (!signatures.some((item) => item.kind === "engagement") && input.letter !== "signed") {
-        return "Finish the engagement letter before the work begins.";
-      }
+      const dataReady = serviceOnly ? Boolean(workflow.desk.serviceSavedAt) : returnDataFormReady(profile, workflow.desk, workflow.taxpayerType);
+      const forms = intakeFormGap(profile, signatures, input.letter, dataReady, workflow.services);
+      if (forms) return serviceOnly ? forms.replace("before preparation", "before the work begins") : forms;
       if (!invoice || (invoice.status !== "paid" && invoice.status !== "waived")) {
         return serviceOnly
           ? "The invoice has to be paid, or waived, before the work begins."

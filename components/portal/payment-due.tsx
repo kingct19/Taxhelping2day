@@ -24,7 +24,7 @@ export function PaymentDue({
       {href && !readOnly ? (
         <Button nativeButton={false} size="lg" render={<a href={href} target="_blank" rel="noreferrer" />}>Pay now</Button>
       ) : (
-        <p className="text-sm font-medium">Pay from the QuickBooks email</p>
+        <p className="text-sm font-medium">Pay from the invoice email</p>
       )}
     </section>
   );

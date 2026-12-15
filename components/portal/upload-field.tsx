@@ -1,9 +1,14 @@
 "use client";
 
+import { uploadAccept } from "@/lib/file-types";
+import { stageFormFiles } from "@/lib/upload-client";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CameraIcon, FileIcon, UploadIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { FormResult } from "@/lib/types";
+
+const maxFiles = 10;
 
 export function UploadField({
   action,
@@ -11,32 +16,42 @@ export function UploadField({
   label,
   disabled = false,
 }: {
-  action: (formData: FormData) => void | Promise<void>;
+  action: (formData: FormData) => Promise<FormResult | void>;
   fields: Record<string, string>;
   label: string;
   disabled?: boolean;
 }) {
   const router = useRouter();
   const cameraRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [names, setNames] = useState<string[]>([]);
   const [drag, setDrag] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function send(next: File) {
-    if (disabled || pending) return;
-    if (next.size > 15 * 1024 * 1024) {
-      setError("Choose a file up to 15 MB.");
+  async function send(list: FileList | null | undefined) {
+    const picked = Array.from(list ?? []);
+    if (disabled || pending || picked.length === 0) return;
+    if (picked.length > maxFiles) {
+      setError(`Choose up to ${maxFiles} files at a time.`);
       return;
     }
-    setFile(next);
+    const tooBig = picked.find((next) => next.size > 15 * 1024 * 1024);
+    if (tooBig) {
+      setError(`${tooBig.name} is over 15 MB. Choose files up to 15 MB.`);
+      return;
+    }
+    setNames(picked.map((next) => next.name));
     setError(null);
     setPending(true);
     const data = new FormData();
     for (const [key, value] of Object.entries(fields)) data.set(key, value);
-    data.set("file", next);
+    for (const next of picked) data.append("file", next);
     try {
-      await action(data);
+      const result = await action(await stageFormFiles(data));
+      if (result?.error) {
+        setError(result.error);
+        return;
+      }
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Upload did not finish.");
@@ -61,24 +76,23 @@ export function UploadField({
         onDrop={(event) => {
           event.preventDefault();
           setDrag(false);
-          const next = event.dataTransfer.files[0];
-          if (next) void send(next);
+          void send(event.dataTransfer.files);
         }}
       >
         <UploadIcon className="size-4 text-muted-foreground" />
         <span>{pending ? "Uploading…" : label}</span>
-        <span className="text-xs text-muted-foreground">Drop a file here, or choose one below.</span>
+        <span className="text-xs text-muted-foreground">Drop files here, or choose them below.</span>
         <div className="flex flex-wrap justify-center gap-2">
           <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">
-            Choose file
+            Choose files
             <input
               className="sr-only"
               type="file"
-              accept="image/*,.pdf,.png,.jpg,.jpeg,.webp"
+              multiple
+              accept={uploadAccept}
               disabled={disabled || pending}
               onChange={(event) => {
-                const next = event.target.files?.[0];
-                if (next) void send(next);
+                void send(event.target.files);
                 event.target.value = "";
               }}
             />
@@ -102,8 +116,7 @@ export function UploadField({
         capture="environment"
         disabled={disabled || pending}
         onChange={(event) => {
-          const next = event.target.files?.[0];
-          if (next) void send(next);
+          void send(event.target.files);
           event.target.value = "";
         }}
       />
@@ -112,11 +125,15 @@ export function UploadField({
           <div className="h-full w-1/2 animate-pulse bg-primary" />
         </div>
       ) : null}
-      {file && !pending ? (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <FileIcon className="size-3.5 shrink-0" />
-          <span className="truncate">{file.name}</span>
-        </p>
+      {names.length > 0 && !pending ? (
+        <ul className="grid gap-1">
+          {names.map((name) => (
+            <li key={name} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <FileIcon className="size-3.5 shrink-0" />
+              <span className="truncate">{name}</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     </div>

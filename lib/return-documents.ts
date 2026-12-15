@@ -1,5 +1,5 @@
 import { missingOrganizer } from "@/lib/engagement";
-import { returnDeliveryMessage } from "@/lib/return-delivery";
+import { isDeliveryMessage } from "@/lib/return-delivery";
 import { isReturnSignatureFile } from "@/lib/return-signature";
 import type { ReturnDesk } from "@/lib/return-desk";
 import { clientOwes, requestBlockLabel, requestLabel, staffOwes, type RequestThread } from "@/lib/request-thread";
@@ -124,7 +124,7 @@ export function documentEntries(input: {
   const claimed = new Set<string>();
   const delivered = new Set(
     input.messages
-      .filter((entry) => entry.returnId === input.returnId && entry.body === returnDeliveryMessage && entry.documentId)
+      .filter((entry) => entry.returnId === input.returnId && isDeliveryMessage(entry.body) && entry.documentId)
       .map((entry) => entry.documentId as string),
   );
   const rows: DocumentEntry[] = [];

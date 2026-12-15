@@ -1,6 +1,7 @@
 import { readGoogleConfig, type GoogleConfig } from "@/lib/integrations/config";
 import { appConfigured, currentAccess, readOauthState, redirectUri, saveOauthState, tokenPair, writeConnection } from "@/lib/integrations/oauth";
 import { getIntegrations, type StoredConnection } from "@/lib/integrations/repository";
+import { fileTransferTimeoutMs, providerFetch } from "@/lib/provider-fetch";
 
 const driveFolder = "application/vnd.google-apps.folder";
 const rootName = "Tax Helping 2Day Clients";
@@ -60,7 +61,7 @@ export async function googleRoot(): Promise<GoogleConfig | null> {
 
 export async function createDriveFolder(parentId: string | null, name: string): Promise<{ id: string; name: string }> {
   const access = await driveAccess();
-  const response = await fetch("https://www.googleapis.com/drive/v3/files", {
+  const response = await providerFetch("https://www.googleapis.com/drive/v3/files", {
     method: "POST",
     headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -84,7 +85,7 @@ export async function findDriveFolder(parentId: string, name: string): Promise<{
   url.searchParams.set("q", query);
   url.searchParams.set("fields", "files(id,name)");
   url.searchParams.set("pageSize", "5");
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${access}` } });
+  const response = await providerFetch(url, { headers: { Authorization: `Bearer ${access}` } });
   const body = await response.json() as { files?: { id?: string; name?: string }[]; error?: { message?: string } };
   if (!response.ok) return null;
   const match = body.files?.find((file) => file.name === name && file.id);
@@ -104,7 +105,7 @@ export async function listDriveChildren(parentId: string): Promise<DriveChild[]>
     url.searchParams.set("fields", "nextPageToken,files(id,name,mimeType)");
     url.searchParams.set("pageSize", "100");
     if (pageToken) url.searchParams.set("pageToken", pageToken);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${access}` } });
+    const response = await providerFetch(url, { headers: { Authorization: `Bearer ${access}` } });
     const body = await response.json() as { nextPageToken?: string; files?: { id?: string; name?: string; mimeType?: string }[]; error?: { message?: string } };
     if (!response.ok) throw new Error(body.error?.message || "Google Drive could not list the folder.");
     for (const file of body.files ?? []) {
@@ -118,11 +119,11 @@ export async function listDriveChildren(parentId: string): Promise<DriveChild[]>
 
 export async function copyDriveFile(fileId: string, parentId: string, name: string): Promise<string> {
   const access = await driveAccess();
-  const response = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}/copy`, {
+  const response = await providerFetch(`https://www.googleapis.com/drive/v3/files/${fileId}/copy`, {
     method: "POST",
     headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
     body: JSON.stringify({ name, parents: [parentId] }),
-  });
+  }, fileTransferTimeoutMs);
   const body = await response.json() as { id?: unknown; error?: { message?: unknown } };
   if (!response.ok || typeof body.id !== "string") {
     throw new Error(typeof body.error?.message === "string" ? body.error.message : "Google Drive could not copy the file.");
@@ -139,16 +140,51 @@ export async function uploadDriveFile(parentId: string, name: string, contentTyp
     bytes,
     Buffer.from(`\r\n--${boundary}--`),
   ]);
-  const response = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
+  const response = await providerFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
     method: "POST",
     headers: { Authorization: `Bearer ${access}`, "Content-Type": `multipart/related; boundary=${boundary}` },
     body: new Uint8Array(body),
-  });
+  }, fileTransferTimeoutMs);
   const parsed = await response.json() as { id?: unknown; error?: { message?: unknown } };
   if (!response.ok || typeof parsed.id !== "string") {
     throw new Error(typeof parsed.error?.message === "string" ? parsed.error.message : "Google Drive could not store the file.");
   }
   return parsed.id;
+}
+
+export async function uploadLargeDriveFile(parentId: string, name: string, contentType: string, bytes: Buffer): Promise<string> {
+  const access = await driveAccess();
+  const session = await providerFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${access}`,
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Type": contentType,
+      "X-Upload-Content-Length": String(bytes.length),
+    },
+    body: JSON.stringify({ name, parents: [parentId] }),
+  });
+  const location = session.headers.get("location");
+  if (!session.ok || !location) throw new Error("Google Drive could not start the upload.");
+  const response = await providerFetch(location, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: new Uint8Array(bytes),
+  }, fileTransferTimeoutMs);
+  const parsed = await response.json() as { id?: unknown; error?: { message?: unknown } };
+  if (!response.ok || typeof parsed.id !== "string") {
+    throw new Error(typeof parsed.error?.message === "string" ? parsed.error.message : "Google Drive could not store the file.");
+  }
+  return parsed.id;
+}
+
+export async function revokeGoogle(token: string): Promise<void> {
+  if (!token) return;
+  await providerFetch("https://oauth2.googleapis.com/revoke", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token }),
+  });
 }
 
 async function driveAccess(): Promise<string> {
@@ -167,7 +203,7 @@ async function refreshGoogle(refreshToken: string): Promise<{ access: string; re
 }
 
 async function tokenRequest(fields: Record<string, string>): Promise<{ access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; error_description?: unknown }> {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await providerFetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(fields),

@@ -3,7 +3,7 @@ import { clientOwes, type RequestThread } from "@/lib/request-thread";
 import { returnDeliveryMessage } from "@/lib/return-delivery";
 import type { Readiness } from "@/lib/return-readiness";
 import { engagementHasTaxReturn, engagementLabel, stageIndex, type Stage } from "@/lib/return-workflow";
-import { documentRequests, documentsForId, documentsForIds, scopeHousehold, type CatalogLists, type DocumentRequest, type SeasonStage } from "@/lib/season";
+import { applyDocumentOverrides, documentRequests, documentsForId, documentsForIds, scopeHousehold, type CatalogLists, type DocumentOverrides, type DocumentRequest, type SeasonStage } from "@/lib/season";
 import { poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
 import type { IntakeAnswers } from "@/lib/filing-needs";
 import { emptyIntake } from "@/lib/filing-needs";
@@ -89,7 +89,7 @@ export function clientStageDetail(stage: ClientStage, signed = false): string {
     case "upload_documents":
       return "The intake forms are in. Send the records for this return, or tell the firm when you do not have one.";
     case "payment":
-      return "The invoice is in QuickBooks. This portal does not charge a card.";
+      return "The firm sent an invoice. Pay it on the secure invoice page or from the invoice email. This portal does not charge a card.";
     case "preparation":
       return "The firm is preparing this return. You will hear from them if they need anything else.";
     case "review_sign":
@@ -351,6 +351,7 @@ export function clientActions(input: {
   signatures: SignatureRecord[];
   letter: LetterSnapshot | null;
   poaAsked: boolean;
+  services?: readonly ServiceLine[];
   files: {
     id: string;
     label: string;
@@ -424,20 +425,20 @@ export function clientActions(input: {
         id: `invoice-${file.id}`,
         title: `${file.label} · Pay invoice`,
         detail: paymentUrl
-          ? "Pay in QuickBooks. This portal does not charge a card."
-          : "The firm emailed this invoice from QuickBooks. Pay from that email. This portal does not charge a card.",
+          ? "Pay on the secure invoice page. This portal does not charge a card."
+          : "The firm emailed this invoice. Pay from that email. This portal does not charge a card.",
         href: paymentUrl ?? "/portal#invoice",
         label: paymentUrl ? "Pay" : "Open",
       });
     }
   }
-  for (const party of requiredPoaParties(input.profile)) {
+  for (const party of requiredPoaParties(input.profile, input.services)) {
     if (signedKind(input.signatures, poaKind(party))) continue;
     actions.push({
       id: party === "taxpayer" ? "poa" : `poa-${party}`,
       title: party === "taxpayer" ? "Sign Form 2848" : `Sign Form 2848 · ${poaPartyLabel(party)}`,
       detail: "A drawn signature does not file this form with the IRS. The firm submits it separately.",
-      href: "/portal/documents",
+      href: party === "taxpayer" ? "/portal/poa#poa" : `/portal/poa#poa-${party}`,
       label: "Open",
     });
   }
@@ -446,7 +447,7 @@ export function clientActions(input: {
       id: "bank",
       title: "Sign the credit and bank authorization",
       detail: "Tell us how a refund or a balance due should be handled.",
-      href: "/portal/documents",
+      href: "/portal/signatures#bank",
       label: "Open",
     });
   }
@@ -609,6 +610,7 @@ export function requirementCards(input: {
   catalog?: CatalogLists;
   returnId?: string;
   requests?: DocumentRequest[];
+  overrides?: DocumentOverrides;
 }): RequirementCardModel[] {
   const attachmentIds = new Set(input.attachmentIds ?? []);
   const claimed = new Set<string>();
@@ -622,20 +624,19 @@ export function requirementCards(input: {
   const scope = input.scope ?? "all";
   const types = input.types?.length ? input.types : [input.profile.taxpayerType];
   if (scope === "extras") {
-    for (const type of types) {
-      for (const request of documentsForId(type, input.catalog)) {
-        for (const thread of input.threads) {
-          if (matchesRequest(thread.root.body, request.title)) used.add(thread.root.id);
-        }
+    const standard = [...types.flatMap((type) => documentsForId(type, input.catalog)), ...(input.overrides?.added ?? [])];
+    for (const request of standard) {
+      for (const thread of input.threads) {
+        if (matchesRequest(thread.root.body, request.title)) used.add(thread.root.id);
       }
     }
   }
   const fallback = types[0] && isTaxpayerType(types[0]) ? types[0] : input.profile.taxpayerType;
-  const requests = scope === "extras" ? [] : input.requests ?? scopeHousehold(
+  const requests = scope === "extras" ? [] : applyDocumentOverrides(input.requests ?? scopeHousehold(
     intake.answered ? documentsForIds(types, input.catalog) : documentRequests(fallback),
     input.profile,
     intake.needs,
-  );
+  ), input.overrides);
   const kindUses = new Map<DocumentKind, number>();
   for (const request of requests) kindUses.set(request.kind, (kindUses.get(request.kind) ?? 0) + 1);
   if (scope !== "extras") {

@@ -1,12 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireProfile } from "@/lib/auth";
+import { requireOwnerOrAdmin } from "@/lib/auth";
 import { officeHoursError, parseOfficeHours, type OfficeHours } from "@/lib/office-hours";
 import { getStore } from "@/lib/store";
 
 export async function saveOfficeHoursAction(input: OfficeHours): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const hours = parseOfficeHours(input);
   if (!hours) return { error: "Could not read those hours." };
   const error = officeHoursError(hours);

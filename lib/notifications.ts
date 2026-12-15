@@ -1,3 +1,4 @@
+import { isOwnerOrAdmin } from "@/lib/access";
 import { packTemplateSend, unpackTemplateSend, type EmailTemplateId } from "@/lib/email-templates";
 import { firm, siteUrl } from "@/lib/firm";
 import { firmSender, renderFirmEmail, sendFirmEmail } from "@/lib/integrations/resend";
@@ -9,6 +10,7 @@ import {
   type NotificationEvent,
 } from "@/lib/notification-prefs";
 import type { Stage } from "@/lib/return-workflow";
+import { reportError } from "@/lib/monitoring";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
 
@@ -104,7 +106,7 @@ async function safely(work: () => Promise<void>): Promise<void> {
   try {
     await work();
   } catch (error) {
-    console.error(error);
+    reportError("Notification failed", error);
   }
 }
 
@@ -160,15 +162,25 @@ export async function notifyClientReply(input: { clientId: string; clientName: s
   await safely(() => notifyClientReplyNow(input));
 }
 
-async function notifyClientReplyNow(input: { clientId: string; clientName: string; body: string }): Promise<void> {
+async function firmLeads(): Promise<Set<string>> {
+  const people = await getStore().listProfiles();
+  return new Set(people.filter((person) => isActiveStaff(person) && isOwnerOrAdmin(person)).map((person) => person.id));
+}
+
+async function clientOwners(clientId: string, returnId: string | null): Promise<Set<string>> {
   const store = getStore();
-  const returns = (await store.listTeamReturns()).filter((item) => item.profileId === input.clientId && openReturn(item.stage) && item.owner);
+  const returns = (await store.listTeamReturns(clientId)).filter((item) => item.profileId === clientId && (returnId ? item.id === returnId : openReturn(item.stage)) && item.owner);
   const recipients = new Set(returns.flatMap((item) => (item.owner ? [item.owner] : [])));
   if (recipients.size === 0) {
     const inbox = await store.listInbox();
-    const assignee = inbox.conversations.find((item) => item.profileId === input.clientId && item.assigneeId)?.assigneeId;
+    const assignee = inbox.conversations.find((item) => item.profileId === clientId && item.assigneeId)?.assigneeId;
     if (assignee) recipients.add(assignee);
   }
+  return recipients.size > 0 ? recipients : firmLeads();
+}
+
+async function notifyClientReplyNow(input: { clientId: string; clientName: string; body: string }): Promise<void> {
+  const recipients = await clientOwners(input.clientId, null);
   const href = `${siteUrl}/inbox?id=${input.clientId}`;
   const variables = {
     client_name: input.clientName,
@@ -188,6 +200,76 @@ async function notifyClientReplyNow(input: { clientId: string; clientName: strin
       body: mail.body,
     });
   }
+}
+
+export type ClientActivity = "uploaded" | "signed" | "canceled";
+
+function activityText(activity: ClientActivity, what: string): string {
+  switch (activity) {
+    case "uploaded":
+      return "uploaded a document";
+    case "signed":
+      return `signed ${what}`;
+    case "canceled":
+      return `canceled ${what}`;
+    default: {
+      const exhaustive: never = activity;
+      return exhaustive;
+    }
+  }
+}
+
+export async function notifyClientActivity(input: { clientId: string; returnId: string | null; activity: ClientActivity; what?: string }): Promise<void> {
+  await safely(async () => {
+    const store = getStore();
+    const client = await store.getProfile(input.clientId);
+    if (!client || client.role !== "client") return;
+    const recipients = await clientOwners(input.clientId, input.returnId);
+    const variables = {
+      client_name: client.name || client.email,
+      action: activityText(input.activity, input.what?.trim() || "a form"),
+      link: input.returnId ? `${siteUrl}/returns/${input.clientId}/${input.returnId}` : `${siteUrl}/contacts/${input.clientId}`,
+      firm_name: firm.name,
+    };
+    const mail = await renderFirmEmail("activity", variables);
+    const minute = new Date().toISOString().slice(0, 15);
+    for (const profileId of recipients) {
+      await queue({
+        profileId,
+        event: "activity",
+        template: "activity",
+        variables,
+        dedupeKey: input.activity === "uploaded" ? `activity:${input.clientId}:${input.returnId ?? ""}:uploaded:${minute}` : "",
+        subject: mail.subject,
+        body: mail.body,
+      });
+    }
+  });
+}
+
+export type ClientMail = Extract<EmailTemplateId, "message" | "requested" | "sign_ready" | "filing_accepted" | "filing_rejected">;
+
+export async function emailClient(input: { profileId: string; template: ClientMail; key: string; variables?: Record<string, string> }): Promise<void> {
+  await safely(async () => {
+    const client = await getStore().getProfile(input.profileId);
+    if (!client || client.role !== "client" || !client.email) return;
+    const variables = {
+      client_name: client.name || client.email,
+      firm_name: firm.name,
+      portal_link: `${siteUrl}/portal`,
+      ...input.variables,
+    };
+    const mail = await renderFirmEmail(input.template, variables);
+    const result = await sendFirmEmail({
+      to: client.email,
+      subject: mail.subject,
+      text: mail.body,
+      templateId: input.template,
+      variables,
+      idempotencyKey: `${input.template}:${input.profileId}:${input.key}`.slice(0, 256),
+    });
+    if (result.error && result.error !== "Connect Resend under Integrations.") reportError(`Client email ${input.template} failed`, new Error(result.error));
+  });
 }
 
 export async function notifyNoteMentions(input: { authorId: string; clientId: string; body: string; href: string }): Promise<void> {

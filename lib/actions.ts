@@ -2,41 +2,51 @@
 
 import { clientMayCancel, isStage, nextEngagementStage, sendBackTarget, shownStage, stages } from "@/lib/return-workflow";
 import { deriveStage, filingPlace, filingPrompt, filingStatusLabel } from "@/lib/next-action";
-import { runDocumentsReady, runEfileSigned, runEnteredStage, runFilingAccepted, runInvited, runProfileComplete, runReturnCancelled } from "@/lib/automation-run";
+import { runDocumentsReady, runEfileSigned, runEnteredStage, runFilingAccepted, runInvited, runProfileComplete, runReturnCancelled, runTagChange } from "@/lib/automation-run";
+import { currentFilingYear } from "@/lib/automations";
 import { advanceBlocker, sendBackBlocker } from "@/lib/engagement";
 import { seedOrganizer } from "@/lib/organizer";
 import { requestRoot, requestThreads } from "@/lib/request-thread";
 import { preparationBlockers, reviewBlockers } from "@/lib/return-readiness";
-import { emptyServiceChoices, isServiceWorkState, mergeServiceWork, preparationChecklist, reviewChecklist, serviceWorkItems, type DeskIssue, type FederalDirection, type ServiceChoices, type ServiceWork } from "@/lib/return-desk";
+import type { DocumentOverrides } from "@/lib/season";
+import { documentOverrideLimit, emptyServiceChoices, isServiceWorkState, mergeServiceWork, preparationChecklist, reviewChecklist, serviceWorkItems, type DeskIssue, type FederalDirection, type ServiceChoices, type ServiceWork } from "@/lib/return-desk";
 import { randomUUID } from "crypto";
 import { clerkClient } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
-import { requireProfile } from "@/lib/auth";
+import { redirect, unstable_rethrow } from "next/navigation";
+import { canImportClients, canView, isOwnerOrAdmin, lockedMessage } from "@/lib/access";
+import { trustedOrigin } from "@/lib/env";
+import { requireAccess, requireOwnerOrAdmin, requireProfile } from "@/lib/auth";
 import { firm, siteUrl } from "@/lib/firm";
 import { renderFirmEmail, sendFirmEmail } from "@/lib/integrations/resend";
-import { notifyAssignment, notifyClientReply, notifyNoteMentions, notifyReviewer } from "@/lib/notifications";
+import { emailClient, notifyAssignment, notifyClientActivity, notifyClientReply, notifyNoteMentions, notifyReviewer } from "@/lib/notifications";
+import { reportError } from "@/lib/monitoring";
 import { getStore } from "@/lib/store";
 import { isActiveStaff, isStaffRank, isStaffStatus, teammateUpdateError } from "@/lib/teammates";
 import { buildSignedPdf } from "@/lib/pdf";
+import { buildEfileRecord, efileRecordName } from "@/lib/efile-pdf";
+import { sendSpouseEfile, spouseSubmissionId } from "@/lib/efile-signing";
 import { formatBytes } from "@/lib/inbox-view";
+import { isImageType } from "@/lib/file-types";
+import { readUpload, readUploads } from "@/lib/uploads";
 import { parseFilingCatalog, returnTaxpayerType } from "@/lib/filing-catalog";
 import { defaultServiceCards, isServiceCardId } from "@/lib/service-cards";
 import { nextInvoiceStatus, parseDollars } from "@/lib/integrations/rules";
-import { draftEngagementInvoice, quickBooksConnected, syncClient, syncDocument, syncInvoiceDraft, syncReturn, syncSignature } from "@/lib/integrations/sync";
+import { draftEngagementInvoice, invoicingConnected, syncInvoiceDraft, withdrawInvoice } from "@/lib/integrations/invoicing";
+import { cancelBookkeepingSubscription, changeBookkeepingSubscription, startBookkeepingSubscription } from "@/lib/integrations/bookkeeping-subscriptions";
+import { markEngagementFeeRefunded, refundEngagementFee, sendEngagementFee } from "@/lib/integrations/engagement-fee";
+import { subscriptionAmount } from "@/lib/subscriptions";
+import { syncClient, syncDocument, syncReturn, syncSignature } from "@/lib/integrations/sync";
 import { returnDeliveryMessage } from "@/lib/return-delivery";
-import { returnSignatureFilename } from "@/lib/return-signature";
 import { clientIntake, dataFormReady, intakeError, intakeFromForm, publicIntake } from "@/lib/client-intake";
 import { prefillIntake } from "@/lib/data-wizard";
 import { isBankMethod, requiredPoaParties, type PoaParty } from "@/lib/intake-forms";
 import { isFilingNeed } from "@/lib/filing-needs";
-import { quoteApprovalBlock, quoteTotal } from "@/lib/fee-schedule";
-import { documentKinds, invoiceForGate, isConversationChannel, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRejectionOwner, isRequestBlock, isTaskStatus, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type DocumentKind, type EfileSigner, type Profile, type ProfileUpdate, type QuoteLine, type RequestState, type ServiceLine, type SignatureKind } from "@/lib/types";
-
-function isDocumentKind(value: string): value is DocumentKind {
-  return documentKinds.some((item) => item === value);
-}
+import { clientImportRows, type ClientImportResult, type ClientImportRow } from "@/lib/client-import";
+import { letterServices } from "@/lib/letter-services";
+import { isBookkeepingTier, quoteApprovalBlock, quoteTotal } from "@/lib/fee-schedule";
+import { invoiceForGate, isConversationChannel, isDocumentKind, isEfileSigner, isFilingJurisdiction, isFilingStatus, isInvoiceStatus, isLeadSource, isRejectionOwner, isRequestBlock, isTaskStatus, isBuiltInFilingType, isTaxpayerType, orderedFilingTypes, primaryFilingType, serviceLines, type ConversationChannel, type ConversationPatch, type EfileSigner, type FormResult, type Profile, type ProfileUpdate, type QuoteLine, type RequestState, type SignatureKind } from "@/lib/types";
 
 function profilePatch(profile: Profile, extra: Partial<ProfileUpdate> = {}): ProfileUpdate {
   return {
@@ -55,18 +65,6 @@ function profilePatch(profile: Profile, extra: Partial<ProfileUpdate> = {}): Pro
   };
 }
 
-function letterServices(lines: readonly ServiceLine[]): { services: string[]; retainer: boolean } {
-  const services: string[] = [];
-  if (lines.includes("tax_return") || lines.length === 0) services.push("Tax Filing Services");
-  if (lines.includes("bookkeeping")) {
-    services.push("Business Bookkeeping", "Accounts Payable/Receivable", "Financial Statements", "Bank Reconciliation", "Retroactive Bookkeeping");
-  }
-  if (lines.includes("payroll")) services.push("Payroll Services");
-  if (lines.includes("planning") || lines.includes("estimates")) services.push("Financial Forecasting");
-  if (services.length === 0) services.push("Tax Filing Services");
-  return { services, retainer: lines.includes("bookkeeping") || lines.includes("planning") };
-}
-
 function sameName(left: string, right: string): boolean {
   return left.trim().toLowerCase().replace(/\s+/g, " ") === right.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -81,7 +79,7 @@ async function requireActiveStaff(id: string) {
   if (!person || !isActiveStaff(person)) throw new Error("Choose a staff member.");
 }
 
-async function ensureAuthorizations(profileId: string, returnId: string, version: number) {
+async function ensureAuthorizations(profileId: string, returnId: string, version: number, staffId: string) {
   const store = getStore();
   const [profile, existing] = await Promise.all([store.getProfile(profileId), store.listAuthorizations(returnId)]);
   const signers: EfileSigner[] = profile?.spouseName.trim() ? ["taxpayer", "spouse"] : ["taxpayer"];
@@ -89,13 +87,38 @@ async function ensureAuthorizations(profileId: string, returnId: string, version
     if (existing.some((item) => item.signer === signer && item.returnVersion === version)) continue;
     await store.saveAuthorization({ returnId, signer, returnVersion: version, method: null, status: "needed", signedAt: null, evidence: "" });
   }
+  const spouse = existing.find((item) => item.signer === "spouse" && item.returnVersion === version);
+  if (!signers.includes("spouse") || (spouse && (spouse.status === "signed" || spouseSubmissionId(spouse) !== null))) return;
+  await emailSpouseEfile(profileId, returnId, staffId);
+}
+
+async function emailSpouseEfile(profileId: string, returnId: string, staffId: string) {
+  let problem: string | null;
+  try {
+    problem = await sendSpouseEfile(profileId, returnId);
+  } catch (error) {
+    reportError("Spouse 8879 link failed", error);
+    problem = "DocuSeal could not email the spouse's signing link. Try again, or record a paper signature.";
+  }
+  await getStore().addMessage({
+    profileId, returnId, authorId: staffId, authorRole: "staff", kind: "note",
+    body: problem ?? "Emailed the spouse their own Form 8879 signing link.",
+  });
+  return problem;
+}
+
+export async function sendSpouseEfileLink(profileId: string, returnId: string) {
+  const staff = await requireProfile("staff");
+  const item = await getStore().getReturn(returnId);
+  if (!item || item.profileId !== profileId) throw new Error("Return not found.");
+  await emailSpouseEfile(profileId, returnId, staff.id);
+  revalidateReturn(profileId, returnId);
 }
 
 async function syncRequestStage(profileId: string, returnId: string) {
   const store = getStore();
-  const [messages, team] = await Promise.all([store.listMessages(profileId), store.listTeamReturns()]);
-  const item = team.find((row) => row.id === returnId);
-  if (!item) return;
+  const [messages, item] = await Promise.all([store.listMessages(profileId), store.getReturn(returnId)]);
+  if (!item || item.profileId !== profileId) return;
   const next = deriveStage(item, requestThreads(messages.filter((row) => row.returnId === returnId)));
   await store.updateWorkflow(returnId, { ...item, ...next });
 }
@@ -125,22 +148,25 @@ async function sendClerkInvite(email: string, role: "client" | "staff") {
   const headerList = await headers();
   const host = headerList.get("host") ?? "localhost:3000";
   const protocol = headerList.get("x-forwarded-proto") ?? "http";
+  const origin = trustedOrigin(`${protocol}://${host}`);
   const clerk = await clerkClient();
   await clerk.invitations.createInvitation({
     emailAddress: email,
-    redirectUrl: `${protocol}://${host}/sign-up`,
+    redirectUrl: `${origin}/sign-up`,
     publicMetadata: { role },
     ignoreExisting: true,
   });
 }
 
-async function deliverInvite(email: string, role: "client" | "staff") {
+async function deliverInvite(email: string, role: "client" | "staff"): Promise<FormResult> {
   try {
     await sendClerkInvite(email, role);
-  } catch {
-    return { error: "They are on the desk. If the email did not arrive, they can sign in with an email code." };
+  } catch (error) {
+    reportError("Invitation email failed", error);
+    const who = role === "client" ? "The client was added" : "They were added";
+    return { error: `${who}, but the invite email did not send. Try Resend invite, or they can sign in with an email code.` };
   }
-  return undefined;
+  return { error: null, notice: `Invite sent to ${email}.` };
 }
 
 export type ProfileSaveState = { error: string | null };
@@ -153,7 +179,7 @@ export async function saveProfile(_state: ProfileSaveState, formData: FormData):
   if (filingTypes.length === 0) {
     return { error: "Choose at least one filing type. A job and a business can both be selected." };
   }
-  const taxpayerType = filingTypes.some(isTaxpayerType) ? primaryFilingType(filingTypes) : profile.taxpayerType;
+  const taxpayerType = filingTypes.some(isBuiltInFilingType) ? primaryFilingType(filingTypes) : profile.taxpayerType;
   const kept = (key: string, current: string) => (formData.has(key) ? String(formData.get(key) ?? "").trim() : current);
   const name = kept("name", profile.name);
   const phone = kept("phone", profile.phone);
@@ -196,7 +222,8 @@ export async function saveProfile(_state: ProfileSaveState, formData: FormData):
     });
     await openFilingTypes(profile.id, filingTypes, name);
     await syncClient(profile.id);
-  } catch {
+  } catch (error) {
+    reportError("Profile save failed", error);
     return { error: "We could not save your profile. Check the fields and try again." };
   }
   revalidatePortal();
@@ -210,7 +237,7 @@ export async function saveReturnData(_state: DataFormSaveState, formData: FormDa
   const profile = await requireProfile("client");
   const returnId = String(formData.get("returnId") ?? "");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profile.id && !row.archivedAt);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profile.id && !row.archivedAt ? row : null));
   if (!item) return { error: "Return not found." };
   const name = String(formData.get("name") ?? "").trim();
   const phone = String(formData.get("phone") ?? "").trim();
@@ -257,7 +284,7 @@ export async function saveReturnData(_state: DataFormSaveState, formData: FormDa
     intake: formed.intake,
   });
   if (!ready) return { error: "Finish the required answers for this return." };
-  const desk = { ...item.desk, dataForm: publicIntake(formed.intake), dataFormSavedAt: new Date().toISOString() };
+  const desk = { ...item.desk, dataForm: publicIntake(formed.intake), dataFormSavedAt: new Date().toISOString(), intakeAnswered: true };
   try {
     await store.updateProfile(profile.id, {
       name,
@@ -284,10 +311,12 @@ export async function saveReturnData(_state: DataFormSaveState, formData: FormDa
       body: `Data form saved for the ${item.taxYear} return.`,
       kind: "event",
     });
-  } catch {
+  } catch (error) {
+    reportError("Return data form save failed", error);
     return { error: "We could not save this data form. Check the fields and try again." };
   }
   await draftEngagementInvoice(returnId);
+  await runProfileComplete(profile.id);
   revalidatePortal();
   revalidatePath(`/portal/data/${returnId}`);
   revalidatePath(`/returns/${profile.id}/${returnId}`);
@@ -365,9 +394,16 @@ export async function saveClientData(_state: DataFormSaveState, formData: FormDa
       body: "Data form updated.",
       kind: "event",
     });
-  } catch {
+    const unanswered = (await store.listTeamReturns(profile.id)).filter((row) =>
+      row.profileId === profile.id && !row.archivedAt && !row.desk.intakeAnswered && types.includes(row.filingTypeId || row.taxpayerType));
+    for (const row of unanswered) {
+      await store.updateWorkflow(row.id, { ...row, desk: { ...row.desk, intakeAnswered: true } });
+    }
+  } catch (error) {
+    reportError("Client data form save failed", error);
     return { error: "We could not save this data form. Check the fields and try again." };
   }
+  await runProfileComplete(profile.id);
   revalidatePortal();
   revalidatePath("/portal/profile");
   redirect("/portal/profile");
@@ -406,7 +442,7 @@ export async function saveAvatar(formData: FormData): Promise<{ error: string | 
 
 export async function saveRepresentativeSignature(formData: FormData): Promise<{ error: string | null; saved: boolean }> {
   const staff = await requireProfile("staff");
-  if (staff.staffRank !== "owner") return { error: "Only the practice owner can save the representative signature.", saved: false };
+  if (!isOwnerOrAdmin(staff)) return { error: "Only an owner or admin can save the representative signature.", saved: false };
   const signature = String(formData.get("signature") ?? "");
   const match = signature.match(/^data:image\/png;base64,(.+)$/);
   if (!match) return { error: "Draw the signature first.", saved: false };
@@ -424,7 +460,8 @@ export async function removeAvatar(): Promise<{ error: string | null }> {
   const profile = await requireProfile();
   try {
     await getStore().clearAvatar(profile.id);
-  } catch {
+  } catch (error) {
+    reportError("Photo removal failed", error);
     return { error: "Could not remove the photo." };
   }
   revalidateAvatar(profile.role);
@@ -434,61 +471,63 @@ export async function removeAvatar(): Promise<{ error: string | null }> {
 export async function uploadDocument(formData: FormData) {
   const profile = await requireProfile("client");
   const kind = String(formData.get("kind") ?? "");
-  const file = formData.get("file");
   const title = String(formData.get("title") ?? "").trim().slice(0, 240);
-  if (!isDocumentKind(kind) || !(file instanceof File) || file.size === 0) {
-    return;
-  }
-  if (file.size > 15 * 1024 * 1024) {
-    throw new Error("Choose a file up to 15 MB.");
-  }
+  if (!isDocumentKind(kind)) throw new Error("Choose what kind of document this is.");
+  const files = await readUploads(formData, "file", profile.id);
+  if (files.length === 0) throw new Error("Choose a file up to 15 MB.");
   const store = getStore();
   const requestedId = String(formData.get("returnId") ?? "");
-  const returns = (await store.listTeamReturns()).filter((item) => item.profileId === profile.id && !item.archivedAt);
-  const current = returns.find((item) => item.id === requestedId) ?? null;
-  const document = await store.addDocument({
-    profileId: profile.id,
-    returnId: current?.id ?? null,
-    kind,
-    filename: file.name,
-    contentType: file.type || "application/octet-stream",
-    bytes: Buffer.from(await file.arrayBuffer()),
-  });
-  await syncDocument(document.id);
+  const found = requestedId ? await store.getReturn(requestedId) : null;
+  const current = found && found.profileId === profile.id && !found.archivedAt ? found : null;
+  for (const file of files) {
+    const document = await store.addDocument({
+      profileId: profile.id,
+      returnId: current?.id ?? null,
+      kind,
+      filename: file.name,
+      contentType: file.contentType,
+      bytes: file.bytes,
+    });
+    await syncDocument(document.id);
+    if (current) {
+      const root = await store.addMessage({
+        profileId: profile.id,
+        returnId: current.id,
+        requestState: "open",
+        requestBlock: "filing",
+        authorId: profile.id,
+        authorRole: "client",
+        kind: "message",
+        body: (files.length > 1 ? "" : title) || file.name,
+      });
+      await store.addMessage({
+        profileId: profile.id,
+        previousId: root.id,
+        returnId: current.id,
+        documentId: document.id,
+        requestState: "responded",
+        requestBlock: "filing",
+        authorId: profile.id,
+        authorRole: "client",
+        kind: "event",
+        body: `Uploaded ${file.name} for review.`,
+      });
+    } else {
+      await store.addMessage({
+        profileId: profile.id,
+        authorId: profile.id,
+        authorRole: "client",
+        documentId: document.id,
+        body: `Uploaded ${file.name} for review.`,
+        kind: "event",
+      });
+    }
+  }
+  await notifyClientActivity({ clientId: profile.id, returnId: current?.id ?? null, activity: "uploaded" });
   if (current) {
-    const root = await store.addMessage({
-      profileId: profile.id,
-      returnId: current.id,
-      requestState: "open",
-      requestBlock: "filing",
-      authorId: profile.id,
-      authorRole: "client",
-      kind: "message",
-      body: title || file.name,
-    });
-    await store.addMessage({
-      profileId: profile.id,
-      previousId: root.id,
-      returnId: current.id,
-      documentId: document.id,
-      requestState: "responded",
-      requestBlock: "filing",
-      authorId: profile.id,
-      authorRole: "client",
-      kind: "event",
-      body: `Uploaded ${file.name} for review.`,
-    });
     await syncRequestStage(profile.id, current.id);
     revalidateReturn(profile.id, current.id);
   } else {
-    await store.addMessage({
-      profileId: profile.id,
-      authorId: profile.id,
-      authorRole: "client",
-      documentId: document.id,
-      body: `Uploaded ${file.name} for review.`,
-      kind: "event",
-    });
     revalidatePortal();
     revalidatePath("/inbox");
   }
@@ -529,16 +568,16 @@ export async function signDocument(formData: FormData) {
   const profile = await requireProfile("client");
   const kind = signableKind(String(formData.get("kind") ?? ""));
   const signature = String(formData.get("signature") ?? "");
-  if (!kind) return;
+  if (!kind) throw new Error("This form is not available to sign here.");
   const match = signature.match(/^data:image\/png;base64,(.+)$/);
-  if (!match) return;
+  if (!match) throw new Error("Draw your signature in the box before signing.");
   const store = getStore();
   const fresh = await store.getProfile(profile.id);
-  if (!fresh?.name) return;
+  if (!fresh?.name) throw new Error("Add your legal name in your profile before signing.");
   const existing = await store.listSignatures(profile.id);
   if (existing.some((item) => item.kind === kind)) {
     if (kind !== "engagement") redirect("/portal/signatures");
-    const open = (await store.listTeamReturns()).filter((item) => item.profileId === profile.id && !item.archivedAt);
+    const open = (await store.listTeamReturns(profile.id)).filter((item) => item.profileId === profile.id && !item.archivedAt);
     const uncovered = open.some((item) => {
       const services = item.services.length > 0 ? item.services : ["tax_return" as const];
       const covered = item.desk.letterServices ?? ["tax_return" as const];
@@ -549,9 +588,11 @@ export async function signDocument(formData: FormData) {
   const taxId = await store.getTaxId(profile.id);
   const spouseTaxId = String(formData.get("spouseTaxId") ?? "").replace(/\D/g, "");
   const poaParty: PoaParty | null = kind === "poa" ? "taxpayer" : kind === "poa_spouse" ? "spouse" : kind === "poa_business" ? "business" : null;
-  if (poaParty && (!requiredPoaParties(fresh).some((party) => party === poaParty) || !fresh.address || !fresh.taxYears?.trim())) return;
-  if ((poaParty === "taxpayer" || poaParty === "business") && !taxId) return;
-  if (poaParty === "spouse" && (spouseTaxId.length !== 9 || !fresh.spouseName.trim())) return;
+  if (poaParty && !requiredPoaParties(fresh).some((party) => party === poaParty)) throw new Error("This Form 2848 is not needed for your return.");
+  if (poaParty && (!fresh.address || !fresh.taxYears?.trim())) throw new Error("Add your address and the tax years in your profile before signing.");
+  if ((poaParty === "taxpayer" || poaParty === "business") && !taxId) throw new Error("Add your taxpayer ID in your profile before signing.");
+  if (poaParty === "spouse" && !fresh.spouseName.trim()) throw new Error("Add your spouse's name in your profile before signing.");
+  if (poaParty === "spouse" && spouseTaxId.length !== 9) throw new Error("Enter your spouse's 9-digit Social Security number.");
   const method = String(formData.get("method") ?? "");
   const bankName = String(formData.get("bankName") ?? "").trim().slice(0, 80);
   const routing = String(formData.get("routing") ?? "").replace(/\D/g, "");
@@ -560,7 +601,10 @@ export async function signDocument(formData: FormData) {
   const bank = kind === "bank" && isBankMethod(method)
     ? { method, bankName, routing, account, accountType: accountType as "checking" | "savings" }
     : undefined;
-  if (kind === "bank" && (!bank || (bank.method !== "paper_check" && (!bank.bankName || routing.length !== 9 || account.length < 4 || account.length > 17)))) return;
+  if (kind === "bank" && !bank) throw new Error("Choose how the return should handle the money.");
+  if (bank && bank.method !== "paper_check" && (!bank.bankName || routing.length !== 9 || account.length < 4 || account.length > 17)) {
+    throw new Error("Enter the bank name, the 9-digit routing number, and an account number of 4 to 17 digits.");
+  }
   const feeAmount = String(formData.get("feeAmount") ?? "").trim().slice(0, 20);
   const feeService = String(formData.get("feeService") ?? "").trim().slice(0, 80);
   const feeInterval = (["once", "weekly", "monthly", "quarterly"] as const).find((item) => item === String(formData.get("feeInterval") ?? "")) ?? "";
@@ -570,9 +614,10 @@ export async function signDocument(formData: FormData) {
       intake: { ...intake, feeAmount, feeService, feeInterval },
     }));
   }
-  const openReturns = (await store.listTeamReturns()).filter((item) => item.profileId === fresh.id && !item.archivedAt);
+  const openReturns = (await store.listTeamReturns(fresh.id)).filter((item) => item.profileId === fresh.id && !item.archivedAt);
   const lines = [...new Set(openReturns.flatMap((item) => item.services))];
-  const selected = letterServices(lines);
+  const taxFiles = openReturns.filter((item) => item.services.length === 0 || item.services.includes("tax_return"));
+  const selected = letterServices(lines, taxFiles.map((item) => item.filingTypeId || item.taxpayerType));
   const representativeSignature = kind === "poa" || kind === "poa_spouse" || kind === "poa_business" ? await store.readRepresentativeSignature() : null;
   const headerList = await headers();
   const signedAt = new Date();
@@ -585,6 +630,7 @@ export async function signDocument(formData: FormData) {
     bank,
     services: selected.services,
     retainerRequired: selected.retainer,
+    auditIncluded: selected.auditIncluded,
     businessName: intake.legalName,
     fee: kind === "bank" ? { amount: feeAmount, service: feeService, interval: feeInterval || "as billed", cardLast4: intake.cardLast4 } : undefined,
     representativeSignature,
@@ -609,21 +655,17 @@ export async function signDocument(formData: FormData) {
     body: signatureEvent(kind),
     kind: "event",
   });
+  await notifyClientActivity({ clientId: profile.id, returnId: null, activity: "signed", what: signatureEvent(kind).replace(/^Signed /, "").replace(/\.$/, "") });
   revalidatePortal();
   revalidatePath("/inbox");
   redirect("/portal");
 }
 
-export async function inviteClient(formData: FormData) {
-  const staff = await requireProfile("staff");
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const name = String(formData.get("name") ?? "").trim();
-  if (!email.includes("@")) {
-    return { error: "Enter an email address." };
-  }
+async function inviteOne(staff: Profile, email: string, name: string): Promise<{ client: Profile; delivered: FormResult }> {
   const store = getStore();
   const client = await store.createClient({ email, name });
   await syncClient(client.id);
+  await sendEngagementFee(client.id);
   await runInvited(client.id);
   await store.addMessage({
     profileId: client.id,
@@ -633,17 +675,142 @@ export async function inviteClient(formData: FormData) {
     kind: "event",
   });
   const delivered = await deliverInvite(email, "client");
+  return { client, delivered };
+}
+
+function revalidateInvites() {
   revalidatePath("/contacts");
   revalidatePath("/inbox");
   revalidatePath("/settings/teammates");
+}
+
+export async function inviteClient(formData: FormData): Promise<FormResult> {
+  const staff = await requireProfile("staff");
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const name = String(formData.get("name") ?? "").trim();
+  if (!email.includes("@")) {
+    return { error: "Enter an email address." };
+  }
+  const { delivered } = await inviteOne(staff, email, name);
+  revalidateInvites();
   return delivered;
 }
 
-export async function submitClientInvite(formData: FormData) {
-  await inviteClient(formData);
+const inviteBatchSize = 5;
+const inviteBatchPauseMs = 1000;
+const importing = new Set<string>();
+
+async function openImportedServices(client: Profile, row: ClientImportRow) {
+  const store = getStore();
+  const taxpayerType = row.taxpayerType ?? client.taxpayerType;
+  const taxYear = currentFilingYear();
+  await store.createReturn({ profileId: client.id, taxYear, entity: row.name, taxpayerType, filingTypeId: taxpayerType, source: "inquiry", services: row.services });
+  const opened = (await store.listTeamReturns(client.id)).find((item) => item.profileId === client.id && item.taxYear === taxYear && item.entity.toLowerCase() === row.name.toLowerCase() && (item.filingTypeId || item.taxpayerType) === taxpayerType);
+  if (!opened) return;
+  const choices = emptyServiceChoices();
+  await store.updateWorkflow(opened.id, {
+    ...opened,
+    services: row.services,
+    desk: { ...opened.desk, serviceChoices: choices, serviceSavedAt: new Date().toISOString(), serviceWork: mergeServiceWork(row.services, choices, opened.desk.serviceWork), intakeAnswered: row.services.includes("tax_return") ? opened.desk.intakeAnswered : true },
+  });
+  await draftEngagementInvoice(opened.id);
+  await syncReturn(opened.id);
 }
 
-export async function inviteTeammate(formData: FormData) {
+async function importClient(staff: Profile, row: ClientImportRow): Promise<ClientImportResult> {
+  const result = { email: row.email, name: row.name };
+  try {
+    const { client, delivered } = await inviteOne(staff, row.email, row.name);
+    if (row.taxpayerType && row.taxpayerType !== client.taxpayerType) {
+      await getStore().updateProfile(client.id, profilePatch(client, { taxpayerType: row.taxpayerType, filingTypes: [row.taxpayerType] }));
+    }
+    if (row.services.length) await openImportedServices(client, row);
+    return delivered.error ? { ...result, status: "error", message: delivered.error } : { ...result, status: "invited", message: "Invite sent." };
+  } catch (error) {
+    reportError("Client import failed", error);
+    return { ...result, status: "error", message: "This client could not be added. Try inviting them on their own." };
+  }
+}
+
+export async function bulkInviteClients(input: ClientImportRow[]): Promise<{ error: string | null; results: ClientImportResult[] }> {
+  const staff = await requireProfile("staff");
+  if (!canImportClients(staff)) return { error: lockedMessage("intake"), results: [] };
+  const parsed = clientImportRows.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the file and try again.", results: [] };
+  const known = new Map((await getStore().listProfiles()).map((person) => [person.email.toLowerCase(), person]));
+  const results: ClientImportResult[] = [];
+  const pending: ClientImportRow[] = [];
+  const claimed = new Set<string>();
+  for (const row of parsed.data) {
+    const person = known.get(row.email);
+    if (person || claimed.has(row.email) || importing.has(row.email)) {
+      const message = person ? (person.role === "staff" ? "Already a teammate." : "Already a client.") : claimed.has(row.email) ? "Listed more than once." : "Already being imported.";
+      results.push({ email: row.email, name: row.name, status: "skipped", message });
+      continue;
+    }
+    claimed.add(row.email);
+    importing.add(row.email);
+    pending.push(row);
+  }
+  try {
+    for (let start = 0; start < pending.length; start += inviteBatchSize) {
+      if (start > 0) await new Promise((resolve) => setTimeout(resolve, inviteBatchPauseMs));
+      results.push(...(await Promise.all(pending.slice(start, start + inviteBatchSize).map((row) => importClient(staff, row)))));
+    }
+  } finally {
+    for (const row of pending) importing.delete(row.email);
+  }
+  revalidateInvites();
+  revalidatePath("/returns");
+  return { error: null, results };
+}
+
+export async function resendInvite(profileId: string): Promise<FormResult> {
+  const actor = await requireProfile("staff");
+  const person = await getStore().getProfile(profileId);
+  if (!person?.email) return { error: "That person has no email on file." };
+  if (person.role === "staff" && actor.staffRank !== "owner") return { error: "Only an owner can invite teammates." };
+  if (person.role === "client" && person.portalAcceptedAt) return { error: "This client has already joined the portal." };
+  const delivered = await deliverInvite(person.email, person.role);
+  if (!delivered.error && person.role === "client") {
+    await getStore().addMessage({ profileId, authorId: actor.id, authorRole: "staff", body: "Invite sent again.", kind: "event" });
+    revalidatePath("/inbox");
+  }
+  return delivered;
+}
+
+export async function setContactArchived(profileId: string, archived: boolean): Promise<FormResult> {
+  const actor = await requireOwnerOrAdmin();
+  const store = getStore();
+  const person = await store.getProfile(profileId);
+  if (!person || person.role !== "client") return { error: "That client is not on this desk." };
+  if (archived) {
+    const open = (await store.listTeamReturns(profileId)).some((row) => row.profileId === profileId && shownStage(row) !== "canceled" && row.stage !== "renewal");
+    if (open) return { error: "Close this client's open files before archiving them." };
+  }
+  await store.setProfileArchived(profileId, archived);
+  await store.addMessage({ profileId, authorId: actor.id, authorRole: "staff", kind: "event", body: archived ? "Archived this client." : "Restored this client." });
+  revalidatePath("/contacts");
+  revalidatePath(`/contacts/${profileId}`);
+  revalidatePath("/inbox");
+  revalidatePath("/dashboard");
+  return { error: null };
+}
+
+export async function deleteClientDocument(profileId: string, documentId: string): Promise<FormResult> {
+  const actor = await requireAccess("documents");
+  const store = getStore();
+  const document = (await store.listDocuments(profileId)).find((item) => item.id === documentId);
+  if (!document) return { error: "That file is already gone." };
+  await store.deleteDocument(documentId);
+  await store.addMessage({ profileId, returnId: document.returnId ?? undefined, authorId: actor.id, authorRole: "staff", kind: "event", body: `Deleted ${document.filename}.` });
+  if (document.returnId) revalidateReturn(profileId, document.returnId);
+  revalidatePath(`/contacts/${profileId}`);
+  revalidatePortal();
+  return { error: null };
+}
+
+export async function inviteTeammate(formData: FormData): Promise<FormResult> {
   const actor = await requireProfile("staff");
   if (actor.staffRank !== "owner") return { error: "Only an owner can change teammates." };
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
@@ -715,23 +882,40 @@ export async function saveStaffName(_state: { error: string | null }, formData: 
   return { error: null };
 }
 
-export async function importClients(formData: FormData) {
-  await requireProfile("staff");
-  const csv = String(formData.get("csv") ?? "");
-  const store = getStore();
-  const lines = csv.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  for (const line of lines) {
-    const [emailRaw, ...nameParts] = line.split(",");
-    const email = emailRaw?.trim().toLowerCase() ?? "";
-    if (!email.includes("@") || email === "email") {
-      continue;
-    }
-    const client = await store.createClient({ email, name: nameParts.join(",").trim() });
-    await syncClient(client.id);
-    await sendClerkInvite(client.email, "client");
+function formError(error: unknown): FormResult {
+  unstable_rethrow(error);
+  if (error instanceof Error && error.constructor === Error) return { error: error.message };
+  reportError("Client form failed", error);
+  return { error: "That did not save. Try again, or message the firm." };
+}
+
+async function asForm(work: () => Promise<unknown>): Promise<FormResult> {
+  try {
+    await work();
+    return { error: null };
+  } catch (error) {
+    return formError(error);
   }
-  revalidatePath("/contacts");
-  revalidatePath("/inbox");
+}
+
+export async function uploadDocumentForm(formData: FormData): Promise<FormResult> {
+  return asForm(() => uploadDocument(formData));
+}
+
+export async function signDocumentForm(formData: FormData): Promise<FormResult> {
+  return asForm(() => signDocument(formData));
+}
+
+export async function respondToRequest(profileId: string, previousId: string, form: FormData): Promise<FormResult> {
+  return asForm(() => advanceRequest(profileId, previousId, form));
+}
+
+export async function saveServiceEngagementForm(data: FormData): Promise<FormResult> {
+  return asForm(() => saveServiceEngagement(data));
+}
+
+function hourKey(): string {
+  return new Date().toISOString().slice(0, 13);
 }
 
 export async function postMessage(formData: FormData) {
@@ -744,22 +928,21 @@ export async function postMessage(formData: FormData) {
   const store = getStore();
   const attachments = [];
   if (profile.role === "client" && kind === "message") {
-    const files = formData.getAll("files").filter((item): item is File => item instanceof File && item.size > 0);
+    const files = await readUploads(formData, "files", profile.id);
     for (const file of files) {
-      if (file.size > 15 * 1024 * 1024) throw new Error("Each file must be 15 MB or smaller.");
       const document = await store.addDocument({
         profileId: profile.id,
         kind: "other",
-        filename: file.name || "attachment",
-        contentType: file.type || "application/octet-stream",
-        bytes: Buffer.from(await file.arrayBuffer()),
+        filename: file.name,
+        contentType: file.contentType,
+        bytes: file.bytes,
       });
       await syncDocument(document.id);
       attachments.push({
         id: document.id,
         name: document.filename,
         size: formatBytes(file.size),
-        type: file.type.startsWith("image/") ? "image" as const : "file" as const,
+        type: isImageType(file.contentType) ? "image" as const : "file" as const,
         documentId: document.id,
         url: `/files/documents/${document.id}`,
       });
@@ -778,6 +961,7 @@ export async function postMessage(formData: FormData) {
   if (profile.role === "client" && kind === "message") {
     await notifyClientReply({ clientId: targetId, clientName: profile.name || profile.email, body: body || "Attachment" });
   }
+  if (profile.role === "staff" && kind === "message") await emailClient({ profileId: targetId, template: "message", key: hourKey() });
   if (kind === "note") {
     await notifyNoteMentions({ authorId: profile.id, clientId: targetId, body, href: `${siteUrl}/inbox?id=${targetId}` });
   }
@@ -838,6 +1022,7 @@ export async function createInboxConversation(input: { profileId: string; subjec
       kind: "message",
       delivery: "sent",
     });
+    await emailClient({ profileId: client.id, template: "message", key: hourKey() });
   }
   revalidatePath("/inbox");
   return client.id;
@@ -851,22 +1036,22 @@ export async function sendConversationMessage(formData: FormData) {
   const store = getStore();
   const conversation = await store.getConversation(conversationId);
   if (!conversation) return;
-  const files = formData.getAll("files").filter((item): item is File => item instanceof File && item.size > 0);
+  const files = await readUploads(formData, "files", staff.id);
   const attachments = [];
   for (const file of files) {
     const document = await store.addDocument({
       profileId: conversation.profileId,
       kind: "other",
-      filename: file.name || "attachment",
-      contentType: file.type || "application/octet-stream",
-      bytes: Buffer.from(await file.arrayBuffer()),
+      filename: file.name,
+      contentType: file.contentType,
+      bytes: file.bytes,
     });
     await syncDocument(document.id);
     attachments.push({
       id: document.id,
       name: document.filename,
       size: formatBytes(file.size),
-      type: file.type.startsWith("image/") ? "image" as const : "file" as const,
+      type: isImageType(file.contentType) ? "image" as const : "file" as const,
       documentId: document.id,
       url: `/files/documents/${document.id}`,
     });
@@ -885,6 +1070,7 @@ export async function sendConversationMessage(formData: FormData) {
   if (kind === "note" && body) {
     await notifyNoteMentions({ authorId: staff.id, clientId: conversation.profileId, body, href: `${siteUrl}/inbox?id=${conversation.profileId}` });
   }
+  if (kind === "message") await emailClient({ profileId: conversation.profileId, template: "message", key: hourKey() });
   revalidatePath("/inbox");
   revalidatePath(`/contacts/${conversation.profileId}`);
 }
@@ -911,7 +1097,7 @@ export async function setFileFlags(formData: FormData) {
 }
 
 export async function saveIdentity(formData: FormData) {
-  const staff = await requireProfile("staff");
+  const staff = await requireAccess("identity");
   const clientId = String(formData.get("clientId") ?? "");
   const attested = String(formData.get("attested") ?? "") === "yes";
   const store = getStore();
@@ -955,9 +1141,9 @@ async function openFilingTypes(profileId: string, filingTypes: string[], entity:
   const catalog = await store.getFilingCatalog();
   const known = new Set(catalog.types.map((type) => type.id));
   const openedTypes = new Set<string>();
-  const owned = (await store.listTeamReturns()).filter((row) => row.profileId === profileId);
+  const owned = (await store.listTeamReturns(profileId)).filter((row) => row.profileId === profileId);
   const active = owned.filter((row) => !row.archivedAt);
-  const taxYear = active.reduce((year, row) => Math.max(year, row.taxYear), new Date().getFullYear() - 1);
+  const taxYear = active.reduce((year, row) => Math.max(year, row.taxYear), currentFilingYear());
   const matchesType = (row: { taxYear: number; filingTypeId?: string | null; taxpayerType: string }, filingTypeId: string) =>
     row.taxYear === taxYear && (row.filingTypeId || row.taxpayerType) === filingTypeId;
   for (const filingTypeId of filingTypes) {
@@ -966,7 +1152,7 @@ async function openFilingTypes(profileId: string, filingTypes: string[], entity:
     await store.createReturn({ profileId, taxYear, entity, taxpayerType: returnTaxpayerType(filingTypeId), filingTypeId, source: "inquiry", services: ["tax_return"] });
     openedTypes.add(filingTypeId);
   }
-  const fresh = (await store.listTeamReturns()).filter((row) => row.profileId === profileId && !row.archivedAt && row.taxYear === taxYear);
+  const fresh = (await store.listTeamReturns(profileId)).filter((row) => row.profileId === profileId && !row.archivedAt && row.taxYear === taxYear);
   for (const filingTypeId of filingTypes) {
     if (!known.has(filingTypeId)) continue;
     const current = fresh.find((row) => (row.filingTypeId || row.taxpayerType) === filingTypeId);
@@ -995,8 +1181,7 @@ export async function chooseFilingType(_state: { error: string | null }, data: F
   const catalog = await store.getFilingCatalog();
   const filingTypes = orderedFilingTypes(data.getAll("taxpayerType").map((value) => String(value)), catalog.types.map((type) => type.id));
   const requestedId = String(data.get("returnId") ?? "");
-  const team = await store.listTeamReturns();
-  const requested = requestedId ? team.find((row) => row.id === requestedId) ?? null : null;
+  const requested = requestedId ? await store.getReturn(requestedId) : null;
   if (requested && actor.role === "client" && requested.profileId !== actor.id) return { error: "Return not found." };
   const profileId = actor.role === "client" ? actor.id : requested?.profileId;
   if (!profileId) return { error: "Return not found." };
@@ -1028,7 +1213,7 @@ export async function saveIncomeScope(formData: FormData) {
   const returnId = String(formData.get("returnId") ?? "");
   const selected = formData.getAll("need").map(String).filter(isFilingNeed).filter((need) => need === "farm" || need === "k1");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profile.id);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profile.id ? row : null));
   if (!item || item.taxpayerType !== "individual") return;
   const filingNeeds = [...item.desk.filingNeeds.filter((need) => need !== "farm" && need !== "k1"), ...selected];
   const desk = { ...item.desk, filingNeeds };
@@ -1054,7 +1239,7 @@ async function openClientReturn(profile: Profile, taxYear: number, filingTypeId:
   const type = catalog.types.find((item) => item.id === filingTypeId && !item.retired);
   if (!type) throw new Error("That filing type is not available.");
   if (!Number.isInteger(taxYear) || taxYear < 1900 || taxYear > 9999) throw new Error("Enter a four-digit tax year.");
-  const owned = (await store.listTeamReturns()).filter((row) => row.profileId === freshProfile.id);
+  const owned = (await store.listTeamReturns(freshProfile.id)).filter((row) => row.profileId === freshProfile.id);
   const prior = [...owned].sort((left, right) => right.taxYear - left.taxYear).find((row) => (row.filingTypeId || row.taxpayerType) === filingTypeId && !row.archivedAt);
   const entity = (prior?.entity || freshProfile.name.trim() || freshProfile.email).slice(0, 150);
   if (!entity) throw new Error("Add your name before opening a return.");
@@ -1075,7 +1260,7 @@ async function openClientReturn(profile: Profile, taxYear: number, filingTypeId:
       services: prior?.services.includes("tax_return") ? prior.services : ["tax_return"],
     });
   }
-  const current = (await store.listTeamReturns()).find((row) => row.profileId === freshProfile.id && !row.archivedAt && row.taxYear === taxYear && (row.filingTypeId || row.taxpayerType) === filingTypeId && row.entity.toLowerCase() === entity.toLowerCase());
+  const current = (await store.listTeamReturns(freshProfile.id)).find((row) => row.profileId === freshProfile.id && !row.archivedAt && row.taxYear === taxYear && (row.filingTypeId || row.taxpayerType) === filingTypeId && row.entity.toLowerCase() === entity.toLowerCase());
   if (!current) throw new Error("Could not open the return.");
   const filingTypes = orderedFilingTypes([...(freshProfile.filingTypes ?? [freshProfile.taxpayerType]), filingTypeId], catalog.types.map((item) => item.id));
   await store.updateProfile(freshProfile.id, {
@@ -1100,7 +1285,7 @@ async function openClientReturn(profile: Profile, taxYear: number, filingTypeId:
     });
     if (!saved) throw new Error("This return changed. Refresh and try again.");
   }
-  const opened = (await store.listTeamReturns()).find((row) => row.id === current.id) ?? current;
+  const opened = await store.getReturn(current.id) ?? current;
   await seedOrganizer(freshProfile.id, opened.id, await firmAuthorId(), filingTypeId, opened.desk);
   await syncReturn(opened.id);
   await syncRequestStage(freshProfile.id, opened.id);
@@ -1114,7 +1299,7 @@ export async function addYearFilingType(_state: { error: string | null }, formDa
     const taxYear = Number(formData.get("year"));
     const filingTypeId = String(formData.get("filingTypeId") ?? "");
     const store = getStore();
-    const [catalog, owned] = await Promise.all([store.getFilingCatalog(), store.listTeamReturns()]);
+    const [catalog, owned] = await Promise.all([store.getFilingCatalog(), store.listTeamReturns(profile.id)]);
     const type = catalog.types.find((item) => item.id === filingTypeId && !item.retired);
     if (!type) return { error: "Choose a return type." };
     if (!Number.isInteger(taxYear) || taxYear < 1900 || taxYear > 9999) return { error: "Choose a tax year." };
@@ -1132,7 +1317,7 @@ export async function cancelClientReturn(_state: { error: string | null }, formD
     const profile = await requireProfile("client");
     const id = String(formData.get("returnId") ?? "");
     const store = getStore();
-    const current = (await store.listTeamReturns()).find((row) => row.id === id && row.profileId === profile.id && !row.archivedAt);
+    const current = await store.getReturn(id).then((row) => (row && row.profileId === profile.id && !row.archivedAt ? row : null));
     if (!current) return { error: "That return is no longer on your list." };
     if (!clientMayCancel(current.stage)) return { error: "The firm has already started this return. Ask them to close it." };
     await store.addMessage({
@@ -1143,7 +1328,18 @@ export async function cancelClientReturn(_state: { error: string | null }, formD
       kind: "event",
       body: `Cancelled the ${current.taxYear} return.`,
     });
+    const saved = await store.updateWorkflow(current.id, {
+      ...current,
+      stage: "canceled",
+      waitingOn: "staff",
+      nextAction: "The client cancelled this return. Reopen it if they change their mind.",
+    });
+    if (!saved) return { error: "The return changed while you were cancelling it. Refresh and try again." };
+    await syncReturn(current.id);
     await runReturnCancelled(current.id);
+    const stillOpen = (await store.listTeamReturns(profile.id)).some((item) => item.profileId === profile.id && item.id !== current.id && !item.archivedAt && item.stage !== "canceled");
+    if (!stillOpen) await refundEngagementFee(profile.id);
+    await notifyClientActivity({ clientId: profile.id, returnId: current.id, activity: "canceled", what: `the ${current.taxYear} ${current.entity} return` });
     revalidateReturn(profile.id, current.id);
     return { error: null };
   } catch (error) {
@@ -1152,7 +1348,7 @@ export async function cancelClientReturn(_state: { error: string | null }, formD
 }
 
 export async function saveFilingCatalog(_state: { error: string | null }, data: FormData): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const raw = String(data.get("catalog") ?? "");
   if (raw.length > 100_000) return { error: "That catalog is too large." };
   let parsed: unknown;
@@ -1182,7 +1378,7 @@ export async function saveFilingCatalog(_state: { error: string | null }, data: 
 }
 
 export async function saveServiceCardImage(id: string, data: FormData): Promise<{ error: string | null; image: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   if (!isServiceCardId(id)) return { error: "That service was not found.", image: null };
   const file = data.get("image");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose an image.", image: null };
@@ -1203,7 +1399,7 @@ export async function saveServiceCardImage(id: string, data: FormData): Promise<
 }
 
 export async function clearServiceCardImage(id: string): Promise<{ error: string | null; image: string | null; imageAlt: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   if (!isServiceCardId(id)) return { error: "That service was not found.", image: null, imageAlt: null };
   const store = getStore();
   const catalog = await store.getFilingCatalog();
@@ -1242,7 +1438,7 @@ export async function createTaxReturn(profileId: string, data: FormData) {
 export async function moveReturnStage(id: string, revision: number, stage: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const staff = await requireProfile("staff");
   if (!isStage(stage)) return { ok: false, error: "That stage is not on the desk." };
-  const current = (await getStore().listTeamReturns()).find((row) => row.id === id);
+  const current = await getStore().getReturn(id);
   if (!current || current.revision !== revision) return { ok: false, error: "This return changed. Refresh and try the move again." };
   const forward = nextEngagementStage(current.stage, current.services);
   const back = sendBackTarget(current.stage);
@@ -1311,7 +1507,7 @@ function workflowDestination(data: FormData): string {
 export async function saveReturnWorkflow(id: string, revision: number, data: FormData) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  const current = await store.getReturn(id);
   const returnTo = workflowDestination(data);
   if (!current || current.revision !== revision) redirect(`${returnTo}?conflict=1`);
   const owner = data.has("owner") ? String(data.get("owner") ?? "") || null : current.owner ?? null;
@@ -1382,10 +1578,95 @@ export async function saveReturnWorkflow(id: string, revision: number, data: For
   if (!saved) redirect(`${returnTo}?conflict=1`);
 }
 
+const bulkLimit = 100;
+
+function countOf(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export async function bulkUpdateReturns(data: FormData): Promise<FormResult> {
+  const staff = await requireProfile("staff");
+  const ids = [...new Set(data.getAll("returnId").map(String).filter(Boolean))];
+  if (ids.length === 0) return { error: "Tick the returns to change first." };
+  if (ids.length > bulkLimit) return { error: `Change up to ${bulkLimit} returns at a time.` };
+  const store = getStore();
+  const intent = String(data.get("intent") ?? "");
+  if (intent === "tag") {
+    const tagId = String(data.get("tagId") ?? "");
+    const tag = (await store.listTags()).find((item) => item.id === tagId);
+    if (!tag) return { error: "Choose a tag." };
+    let added = 0;
+    for (const id of ids) {
+      const item = await store.getReturn(id);
+      if (!item) continue;
+      const saved = await store.addReturnTag(id, tag.id);
+      if ("error" in saved) return { error: saved.error };
+      if (!saved.created) continue;
+      added += 1;
+      await runTagChange(id, tag.id, "added", saved.createdAt);
+      revalidatePath(`/returns/${item.profileId}/${id}`);
+    }
+    revalidatePath("/returns");
+    return { error: null, notice: added ? `Tagged ${countOf(added, "return", "returns")} ${tag.name}.` : `Those returns already had the ${tag.name} tag.` };
+  }
+  if (intent !== "assign") return { error: "Choose what to change." };
+  const owner = String(data.get("owner") ?? "") || null;
+  try {
+    if (owner) await requireActiveStaff(owner);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Choose a staff member." };
+  }
+  const person = owner ? await store.getProfile(owner) : null;
+  const who = person?.name || person?.email || "a teammate";
+  let changed = 0;
+  let missed = 0;
+  for (const id of ids) {
+    const current = await store.getReturn(id);
+    if (!current) {
+      missed += 1;
+      continue;
+    }
+    if ((current.owner ?? null) === owner) continue;
+    const saved = await store.updateWorkflow(id, { ...current, owner });
+    if (!saved) {
+      missed += 1;
+      continue;
+    }
+    changed += 1;
+    await store.addMessage({
+      profileId: current.profileId,
+      returnId: id,
+      authorId: staff.id,
+      authorRole: "staff",
+      kind: "note",
+      body: owner ? `Assigned preparer ${who}.` : "Cleared the preparer.",
+    });
+    if (owner) {
+      const client = await store.getProfile(current.profileId);
+      await notifyAssignment({
+        staffId: owner,
+        actorId: staff.id,
+        clientName: client?.name || client?.email || current.entity,
+        profileId: current.profileId,
+        returnId: id,
+        year: current.taxYear,
+        entity: current.entity,
+      });
+    }
+    await syncReturn(id);
+    revalidatePath(`/returns/${current.profileId}/${id}`);
+  }
+  revalidatePath("/returns");
+  revalidatePath("/tasks");
+  revalidatePath("/tasks/table");
+  const done = owner ? `Assigned ${countOf(changed, "return", "returns")} to ${who}.` : `Cleared the preparer on ${countOf(changed, "return", "returns")}.`;
+  return missed ? { error: `${done} ${countOf(missed, "return", "returns")} changed while you were working. Refresh and try those again.` } : { error: null, notice: done };
+}
+
 export async function deleteStaffReturn(id: string, revision: number) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  const current = await store.getReturn(id);
   if (!current || current.revision !== revision) redirect("/returns?conflict=1");
   if (shownStage(current) === "canceled") {
     revalidatePath("/returns");
@@ -1411,6 +1692,36 @@ export async function deleteStaffReturn(id: string, revision: number) {
   if (!saved) redirect("/returns?conflict=1");
 }
 
+export async function reopenStaffReturn(id: string, revision: number) {
+  const staff = await requireProfile("staff");
+  const store = getStore();
+  const current = await store.getReturn(id);
+  if (!current || current.revision !== revision) redirect("/returns?conflict=1");
+  if (shownStage(current) !== "canceled") {
+    revalidatePath("/returns");
+    return;
+  }
+  await store.addMessage({
+    profileId: current.profileId,
+    returnId: id,
+    authorId: staff.id,
+    authorRole: "staff",
+    kind: "event",
+    body: `Reopened the ${current.taxYear} file.`,
+  });
+  const saved = await store.updateWorkflow(id, {
+    ...current,
+    revision,
+    stage: current.stage === "canceled" ? "documents" : current.stage,
+    archivedAt: null,
+    waitingOn: "staff",
+    nextAction: "Reopened. Confirm the stage and the next step.",
+  });
+  await syncReturn(id);
+  revalidateReturn(current.profileId, id);
+  if (!saved) redirect("/returns?conflict=1");
+}
+
 function selectedServices(data: FormData) {
   return serviceLines.filter((line) => data.getAll("services").includes(line));
 }
@@ -1418,8 +1729,10 @@ function selectedServices(data: FormData) {
 function choicesFromForm(data: FormData, current: ServiceChoices): ServiceChoices {
   const months = Number(data.get("bookkeepingMonths"));
   const forms = Number(data.get("payrollForms"));
+  const tier = String(data.get("bookkeepingTier") ?? "");
   return {
     bookkeepingMonths: data.has("bookkeepingMonths") && Number.isInteger(months) && months >= 1 && months <= 12 ? months : current.bookkeepingMonths,
+    bookkeepingTier: isBookkeepingTier(tier) ? tier : current.bookkeepingTier,
     payrollForms: data.has("payrollForms") && Number.isInteger(forms) && forms >= 0 && forms <= 500 ? forms : current.payrollForms,
     auditRequested: data.has("audit") ? data.getAll("audit").includes("yes") : current.auditRequested,
   };
@@ -1427,7 +1740,7 @@ function choicesFromForm(data: FormData, current: ServiceChoices): ServiceChoice
 
 async function coverEngagementLetter(profileId: string) {
   const store = getStore();
-  const returns = (await store.listTeamReturns()).filter((item) => item.profileId === profileId && !item.archivedAt);
+  const returns = (await store.listTeamReturns(profileId)).filter((item) => item.profileId === profileId && !item.archivedAt);
   for (const item of returns) {
     const services = item.services.length > 0 ? [...item.services] : ["tax_return" as const];
     await store.updateWorkflow(item.id, { ...item, desk: { ...item.desk, letterServices: services } });
@@ -1484,17 +1797,17 @@ function amountCents(raw: string): number | null {
 
 async function gateContext(profileId: string, returnId: string) {
   const store = getStore();
-  const [profile, signatures, messages, authorizations, invoices, filings, team, catalog] = await Promise.all([
+  const [profile, signatures, messages, authorizations, invoices, filings, found, catalog] = await Promise.all([
     store.getProfile(profileId),
     store.listSignatures(profileId),
     store.listMessages(profileId),
     store.listAuthorizations(returnId),
     store.listInvoices(returnId),
     store.listFilings(returnId),
-    store.listTeamReturns(),
+    store.getReturn(returnId),
     store.getFilingCatalog(),
   ]);
-  const workflow = team.find((row) => row.id === returnId && row.profileId === profileId) ?? null;
+  const workflow = found && found.profileId === profileId ? found : null;
   const threads = requestThreads(messages.filter((row) => row.returnId === returnId));
   return { store, profile, signatures, messages, authorizations, invoice: invoiceForGate(invoices), filings, workflow, threads, catalog };
 }
@@ -1502,8 +1815,8 @@ async function gateContext(profileId: string, returnId: string) {
 export async function sendOrganizer(profileId: string, returnId: string) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const [profile, team] = await Promise.all([store.getProfile(profileId), store.listTeamReturns()]);
-  const item = team.find((row) => row.id === returnId && row.profileId === profileId);
+  const [profile, found] = await Promise.all([store.getProfile(profileId), store.getReturn(returnId)]);
+  const item = found?.profileId === profileId ? found : null;
   if (!profile || profile.role !== "client" || !item) throw new Error("Return not found.");
   if (item.stage !== "documents") throw new Error("The organizer is part of document collection.");
   await seedOrganizer(profileId, returnId, staff.id, item.filingTypeId || item.taxpayerType, item.desk, item.services);
@@ -1514,7 +1827,7 @@ export async function sendOrganizer(profileId: string, returnId: string) {
 export async function saveReturnDesk(profileId: string, returnId: string, revision: number, data: FormData) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const current = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!current || current.revision !== revision) redirect(`/returns/${profileId}/${returnId}?conflict=1`);
   const intent = String(data.get("intent") ?? "");
   const desk = {
@@ -1628,7 +1941,7 @@ export async function saveReturnDesk(profileId: string, returnId: string, revisi
 export async function setServiceWork(id: string, revision: number, data: FormData) {
   await requireProfile("staff");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  const current = await store.getReturn(id);
   if (!current || current.revision !== revision) redirect("/returns?conflict=1");
   const active = serviceWorkItems(current.services, current.desk.serviceChoices, current.desk.serviceWork);
   if (active.length === 0) throw new Error("This file has no services to track.");
@@ -1643,12 +1956,87 @@ export async function setServiceWork(id: string, revision: number, data: FormDat
   if (!saved) redirect(`/returns/${current.profileId}/${id}?conflict=1`);
 }
 
+export async function manageSubscription(profileId: string, _state: FormResult, data: FormData): Promise<FormResult> {
+  const staff = await requireProfile("staff");
+  if (!isOwnerOrAdmin(staff) || !canView(staff, "billing")) return { error: lockedMessage("billing") };
+  const store = getStore();
+  const client = await store.getProfile(profileId);
+  if (!client || client.role !== "client") return { error: "Client not found." };
+  const change = String(data.get("change") ?? "");
+  try {
+    if (change === "cancel") {
+      await cancelBookkeepingSubscription(profileId);
+    } else if (change === "start" || change === "change") {
+      const tier = String(data.get("tier") ?? "");
+      if (!isBookkeepingTier(tier)) return { error: "Choose a bookkeeping level." };
+      const custom = parseDollars(String(data.get("amount") ?? ""));
+      const catalog = await store.getFilingCatalog();
+      const amount = subscriptionAmount(catalog.rates, tier, custom);
+      if (amount === null) return { error: "Enter the monthly amount for full-service bookkeeping." };
+      if (change === "start") await startBookkeepingSubscription(profileId, tier, amount);
+      else await changeBookkeepingSubscription(profileId, tier, amount);
+    } else {
+      return { error: "Choose a change." };
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "The subscription could not be updated." };
+  }
+  const open = (await store.listTeamReturns(profileId)).filter((item) => item.profileId === profileId && !item.archivedAt && item.services.includes("bookkeeping"));
+  for (const item of open) await draftEngagementInvoice(item.id);
+  revalidatePath(`/contacts/${profileId}`);
+  return { error: null };
+}
+
+export async function confirmEngagementFeeRefund(profileId: string): Promise<FormResult> {
+  const staff = await requireProfile("staff");
+  if (!isOwnerOrAdmin(staff) || !canView(staff, "billing")) return { error: lockedMessage("billing") };
+  try {
+    await markEngagementFeeRefunded(profileId);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "The refund could not be recorded." };
+  }
+  await getStore().addMessage({ profileId, authorId: staff.id, authorRole: "staff", kind: "event", body: "Recorded the engagement fee refund." });
+  revalidatePath(`/contacts/${profileId}`);
+  return { error: null };
+}
+export async function changeDocumentSet(id: string, revision: number, data: FormData): Promise<FormResult> {
+  const staff = await requireProfile("staff");
+  if (!canView(staff, "documents")) return { error: lockedMessage("documents") };
+  const store = getStore();
+  const current = await store.getReturn(id);
+  if (!current || current.revision !== revision) return { error: "This file changed. Refresh and try again." };
+  const change = String(data.get("change") ?? "");
+  const title = String(data.get("title") ?? "").trim().slice(0, 120);
+  if (!title) return { error: "Name the document." };
+  const { added, removed } = current.desk.documentOverrides;
+  let next: DocumentOverrides;
+  if (change === "add") {
+    const kind = String(data.get("kind") ?? "other");
+    if (!isDocumentKind(kind)) return { error: "Choose a document type." };
+    if (added.length >= documentOverrideLimit) return { error: `A file can have at most ${documentOverrideLimit} added documents.` };
+    const request = { kind, title, detail: String(data.get("detail") ?? "").trim().slice(0, 500), required: data.get("required") === "yes" };
+    next = { added: [...added.filter((item) => item.title !== title), request], removed: removed.filter((item) => item !== title) };
+  } else if (change === "remove") {
+    const wasAdded = added.some((item) => item.title === title);
+    if (!wasAdded && removed.length >= documentOverrideLimit) return { error: `A file can have at most ${documentOverrideLimit} removed documents.` };
+    next = { added: added.filter((item) => item.title !== title), removed: wasAdded || removed.includes(title) ? removed : [...removed, title] };
+  } else if (change === "restore") {
+    next = { added, removed: removed.filter((item) => item !== title) };
+  } else {
+    return { error: "Choose a change." };
+  }
+  const saved = await store.updateWorkflow(id, { ...current, revision, desk: { ...current.desk, documentOverrides: next } });
+  if (!saved) return { error: "This file changed. Refresh and try again." };
+  revalidateReturn(current.profileId, id);
+  return { error: null };
+}
+
 export async function saveEngagementFacts(id: string, revision: number, data: FormData) {
   await requireProfile("staff");
   const source = String(data.get("source") ?? "");
   if (!isLeadSource(source)) throw new Error("Choose how this client arrived.");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  const current = await store.getReturn(id);
   if (!current || current.revision !== revision) redirect("/returns?conflict=1");
   const services = selectedServices(data);
   const choices = choicesFromForm(data, current.desk.serviceChoices);
@@ -1673,7 +2061,7 @@ export async function advanceEngagement(id: string, revision: number, data: Form
   const staff = await requireProfile("staff");
   const note = String(data.get("note") ?? "").trim();
   if (note.length > 500) throw new Error("Use 500 characters or fewer.");
-  const current = (await getStore().listTeamReturns()).find((row) => row.id === id);
+  const current = await getStore().getReturn(id);
   if (!current || current.revision !== revision) redirect("/returns?conflict=1");
   const context = await gateContext(current.profileId, id);
   const profile = context.profile;
@@ -1742,7 +2130,7 @@ export async function sendBackEngagement(id: string, revision: number, data: For
   const reason = String(data.get("reason") ?? "").trim();
   if (!reason || reason.length > 500) throw new Error("Say what has to change.");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === id);
+  const current = await store.getReturn(id);
   if (!current || current.revision !== revision) redirect("/returns?conflict=1");
   const filings = await store.listFilings(id);
   const blocker = sendBackBlocker(current.stage, filings);
@@ -1802,7 +2190,7 @@ export async function saveReturnFigures(profileId: string, returnId: string, rev
   }
   const direction: FederalDirection | null = federalCents == null ? null : directionRaw === "refund" ? "refund" : "due";
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const current = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!current || current.revision !== revision) throw new Error("This return changed. Refresh and try again.");
   const saved = await store.updateWorkflow(returnId, {
     ...current,
@@ -1815,7 +2203,7 @@ export async function saveReturnFigures(profileId: string, returnId: string, rev
 }
 
 export async function saveInvoiceRecord(profileId: string, returnId: string, data: FormData) {
-  await requireProfile("staff");
+  await requireAccess("billing");
   const status = String(data.get("status") ?? "");
   const instructions = String(data.get("instructions") ?? "").trim();
   const lines = postedLines(data);
@@ -1824,12 +2212,12 @@ export async function saveInvoiceRecord(profileId: string, returnId: string, dat
     throw new Error("Enter the fee, the invoice status, and payment instructions.");
   }
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!item) throw new Error("Return not found.");
   const invoices = await store.listInvoices(returnId);
   const requestedId = String(data.get("invoiceId") ?? "");
   const currentInvoice = invoices.find((row) => row.id === requestedId) ?? invoices.find((row) => row.status === "draft") ?? invoices[0] ?? null;
-  const connected = await quickBooksConnected();
+  const connected = await invoicingConnected();
   const nextStatus = nextInvoiceStatus({ connected, requested: status, current: currentInvoice?.status ?? null });
   if (nextStatus === "sent" && lines && lines.length > 0) {
     const letterSigned = (await store.listSignatures(profileId)).some((signature) => signature.kind === "engagement");
@@ -1844,12 +2232,17 @@ export async function saveInvoiceRecord(profileId: string, returnId: string, dat
     instructions,
     lines: lines ?? currentInvoice?.lines ?? [],
   });
-  if (nextStatus !== "waived") await syncInvoiceDraft(returnId);
+  if (nextStatus === "waived") {
+    if (currentInvoice) await withdrawInvoice(returnId, currentInvoice.id);
+  } else {
+    await syncInvoiceDraft(returnId);
+  }
   revalidateReturn(profileId, returnId);
 }
 
-async function saveServiceContact(profile: Profile, data: FormData) {
+async function saveServiceContact(actor: Profile, profile: Profile, data: FormData) {
   if (!data.has("address")) return;
+  if (String(data.get("taxId") ?? "").trim() && !canView(actor, "identity", profile.id)) throw new Error(lockedMessage("identity"));
   const name = String(data.get("contactName") ?? "").trim() || profile.name;
   const phone = String(data.get("phone") ?? "").trim();
   const address = String(data.get("address") ?? "").trim();
@@ -1887,7 +2280,7 @@ export async function saveServiceEngagement(data: FormData) {
   const profile = actor.role === "staff" && requestedProfile ? await store.getProfile(requestedProfile) : actor;
   if (!profile || profile.role !== "client") throw new Error("Choose a client.");
   if (actor.role === "client" && profile.id !== actor.id) throw new Error("Choose a client.");
-  await saveServiceContact(profile, data);
+  await saveServiceContact(actor, profile, data);
   const returnId = String(data.get("returnId") ?? "");
   const services = selectedServices(data);
   if (services.length === 0) throw new Error("Choose at least one service.");
@@ -1896,7 +2289,7 @@ export async function saveServiceEngagement(data: FormData) {
     if (!Number.isInteger(forms) || forms < 1) throw new Error("Enter how many W-2 and 1099 forms payroll filing includes.");
   }
   const choices = choicesFromForm(data, emptyServiceChoices());
-  const owned = (await store.listTeamReturns()).filter((item) => item.profileId === profile.id && !item.archivedAt);
+  const owned = (await store.listTeamReturns(profile.id)).filter((item) => item.profileId === profile.id && !item.archivedAt);
   const current = returnId ? owned.find((item) => item.id === returnId) : null;
   if (returnId && !current) throw new Error("That engagement was not found.");
   if (current) {
@@ -1952,7 +2345,7 @@ export async function saveServiceEngagement(data: FormData) {
     source: actor.role === "client" ? "inquiry" : "inquiry",
     services,
   });
-  const opened = (await store.listTeamReturns()).find((item) => item.profileId === profile.id && item.taxYear === year && item.entity.toLowerCase() === entity.toLowerCase() && (item.filingTypeId || item.taxpayerType) === typeId);
+  const opened = (await store.listTeamReturns(profile.id)).find((item) => item.profileId === profile.id && item.taxYear === year && item.entity.toLowerCase() === entity.toLowerCase() && (item.filingTypeId || item.taxpayerType) === typeId);
   if (!opened) throw new Error("The engagement could not be opened.");
   await store.updateWorkflow(opened.id, {
     ...opened,
@@ -1986,9 +2379,9 @@ export async function createLead(data: FormData) {
   await syncClient(client.id);
   if (client.role !== "client") throw new Error("That email belongs to a teammate.");
   const existing = (await store.listReturns(client.id)).find((item) => item.taxYear === taxYear && item.taxpayerType === taxpayerType && item.entity.toLowerCase() === entity.toLowerCase());
-  if (existing) throw new Error("That return is already open.");
+  if (existing) throw new Error("That return is already on file. If it was closed, reopen it from the Returns list.");
   await store.createReturn({ profileId: client.id, taxYear, entity, taxpayerType, source, services: [] });
-  const opened = (await store.listTeamReturns()).find((row) => row.profileId === client.id && row.taxYear === taxYear && row.entity.toLowerCase() === entity.toLowerCase() && row.taxpayerType === taxpayerType);
+  const opened = (await store.listTeamReturns(client.id)).find((row) => row.profileId === client.id && row.taxYear === taxYear && row.entity.toLowerCase() === entity.toLowerCase() && row.taxpayerType === taxpayerType);
   if (opened) {
     await runEnteredStage(opened.id);
     await syncReturn(opened.id);
@@ -2001,13 +2394,13 @@ export async function createLead(data: FormData) {
 export async function openNextYear(profileId: string, returnId: string) {
   await requireProfile("staff");
   const store = getStore();
-  const current = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const current = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!current) throw new Error("Return not found.");
   if (current.stage !== "renewal") throw new Error("Move the file to year-round services before opening next year.");
   const taxYear = current.taxYear + 1;
   if (taxYear > 9999) throw new Error("Next year is out of range.");
   const existing = (await store.listReturns(profileId)).find((item) => item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
-  if (existing) throw new Error("Next year is already open.");
+  if (existing) throw new Error("Next year is already on file. If it was closed, reopen it from the Returns list.");
   await store.createReturn({
     profileId,
     taxYear,
@@ -2016,7 +2409,7 @@ export async function openNextYear(profileId: string, returnId: string) {
     source: "returning",
     services: current.services,
   });
-  const opened = (await store.listTeamReturns()).find((item) => item.profileId === profileId && item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
+  const opened = (await store.listTeamReturns(profileId)).find((item) => item.profileId === profileId && item.taxYear === taxYear && item.taxpayerType === current.taxpayerType && item.entity.toLowerCase() === current.entity.toLowerCase());
   if (opened) {
     await store.updateWorkflow(opened.id, {
       ...opened,
@@ -2053,6 +2446,8 @@ export async function recordIntakeReview(profileId: string, returnId: string, da
     const document = documents.find(row => row.id === reference);
     const signature = signatures.find(row => row.id === reference);
     if (!document && !signature) throw new Error("Choose a file on this client's account.");
+    const area = document ? "documents" : "signedForms";
+    if (!canView(staff, area)) throw new Error(lockedMessage(area));
     documentId = document?.id;
     signatureId = signature?.id;
     body = `Reviewed for ${prefix}: ${document?.filename ?? signature?.kind + " signed PDF"}.`;
@@ -2065,7 +2460,10 @@ export async function recordIntakeReview(profileId: string, returnId: string, da
   if (action === "request" && !isRequestBlock(block)) throw new Error("Choose whether this request blocks starting, filing, or neither.");
   await store.addMessage({profileId, returnId, documentId, signatureId, requestState: action === "request" ? "open" : undefined, requestBlock: action === "request" && isRequestBlock(block) ? block : undefined, authorId: staff.id,
     authorRole: "staff", kind: action === "request" ? "message" : "note", body});
-  if (action === "request") await syncRequestStage(profileId, returnId);
+  if (action === "request") {
+    await syncRequestStage(profileId, returnId);
+    await emailClient({ profileId, template: "requested", key: `${returnId}:${hourKey()}` });
+  }
   await runDocumentsReady(profileId, returnId);
   await syncReturn(returnId);
   revalidateReturn(profileId, returnId);
@@ -2093,24 +2491,30 @@ export async function advanceRequest(profileId: string, previousId: string, form
       state = "unavailable";
       body = `Unavailable: ${reason}`;
     } else {
-      const file = form.get("file");
-      if (!(file instanceof File) || !file.size || file.size > 15 * 1024 * 1024) throw new Error("Choose a file up to 15 MB.");
+      const files = await readUploads(form, "file", actor.id);
+      if (files.length === 0) throw new Error("Choose a file up to 15 MB.");
       const requestedKind = String(form.get("kind") ?? "");
       const kind = isDocumentKind(requestedKind) ? requestedKind : "other";
-      const doc = await store.addDocument({
-        profileId,
-        returnId: previous.returnId,
-        kind,
-        filename: file.name,
-        contentType: file.type || "application/octet-stream",
-        bytes: Buffer.from(await file.arrayBuffer()),
-      });
-      await syncDocument(doc.id);
-      documentId = doc.id;
-      body = `Uploaded ${doc.filename} for review.`;
+      const names: string[] = [];
+      for (const file of files) {
+        const doc = await store.addDocument({
+          profileId,
+          returnId: previous.returnId,
+          kind,
+          filename: file.name,
+          contentType: file.contentType,
+          bytes: file.bytes,
+        });
+        await syncDocument(doc.id);
+        documentId = doc.id;
+        names.push(doc.filename);
+      }
+      await notifyClientActivity({ clientId: profileId, returnId: previous.returnId, activity: "uploaded" });
+      body = `Uploaded ${names.join(", ")} for review.`;
       state = "responded";
     }
   } else if (actor.role === "staff" && (previous.requestState === "responded" || previous.requestState === "unavailable") && (decision === "accepted" || decision === "replacement" || decision === "waived")) {
+    if (!canView(actor, "documents")) throw new Error(lockedMessage("documents"));
     state = decision;
     reason = String(form.get("reason") ?? "").trim();
     if (decision !== "accepted" && (!reason || reason.length > 1000)) throw new Error("Explain the reason for the client.");
@@ -2188,7 +2592,7 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
   }
   if (jurisdiction === "state" && !/^[A-Za-z]{2}$/.test(region.trim())) throw new Error("Enter the two-letter state.");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!item) throw new Error("Return not found.");
   const regionKey = jurisdiction === "state" ? region.trim().toUpperCase() : "";
   const prior = (await store.listFilings(returnId)).find((row) => row.jurisdiction === jurisdiction && row.region.toUpperCase() === regionKey);
@@ -2212,7 +2616,7 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
       body: `Recorded ${filingPlace(saved)} as ${filingStatusLabel(saved.status)}.${detail} The firm entered this status. It is not an IRS e-file receipt.`,
     });
   }
-  if (status === "signature") await ensureAuthorizations(profileId, returnId, item.returnVersion);
+  if (status === "signature") await ensureAuthorizations(profileId, returnId, item.returnVersion, staff.id);
   const messages = await store.listMessages(profileId);
   const derived = deriveStage(item, requestThreads(messages.filter((row) => row.returnId === returnId)));
   const nextAction = derived.waitingOn || derived.nextAction.startsWith("Review:") || derived.nextAction.startsWith("Still waiting:")
@@ -2256,25 +2660,33 @@ export async function saveFiling(profileId: string, returnId: string, form: Form
   }
   await store.updateWorkflow(returnId, { ...item, waitingOn: derived.waitingOn, nextAction, desk });
   if (saved.status === "accepted") await runFilingAccepted(returnId);
+  const filingMail = { year: String(item.taxYear), place: filingPlace(saved) };
+  const filingKey = `${returnId}:${saved.jurisdiction}:${regionKey}:${saved.status}:${saved.rejectionCode}`;
+  if (saved.status === "accepted" && prior?.status !== "accepted") {
+    await emailClient({ profileId, template: "filing_accepted", key: filingKey, variables: filingMail });
+  }
+  if (saved.status === "rejected" && saved.rejectionOwner === "client" && (prior?.rejectionOwner !== "client" || prior.rejectionCode !== saved.rejectionCode)) {
+    await emailClient({ profileId, template: "filing_rejected", key: filingKey, variables: filingMail });
+  }
   await syncReturn(returnId);
   revalidateReturn(profileId, returnId);
 }
 
 export async function deliverFinalReturn(profileId: string, returnId: string, formData: FormData) {
   const staff = await requireProfile("staff");
-  const file = formData.get("file");
-  if (!(file instanceof File) || file.size === 0) throw new Error("Choose the finished return.");
-  if (file.size > 15 * 1024 * 1024) throw new Error("Choose a file up to 15 MB.");
+  const file = await readUpload(formData, "file", staff.id);
+  if (!file) throw new Error("Choose the finished return.");
+  if (file.contentType !== "application/pdf") throw new Error("Upload the finished return as a PDF.");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!item) throw new Error("Return not found.");
   const document = await store.addDocument({
     profileId,
     returnId,
     kind: "other",
     filename: file.name,
-    contentType: file.type || "application/pdf",
-    bytes: Buffer.from(await file.arrayBuffer()),
+    contentType: file.contentType,
+    bytes: file.bytes,
   });
   await syncDocument(document.id);
   await store.addMessage({
@@ -2286,8 +2698,9 @@ export async function deliverFinalReturn(profileId: string, returnId: string, fo
     kind: "message",
     body: returnDeliveryMessage,
   });
-  await ensureAuthorizations(profileId, returnId, item.returnVersion);
-  const fresh = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  await ensureAuthorizations(profileId, returnId, item.returnVersion, staff.id);
+  await emailClient({ profileId, template: "sign_ready", key: `${returnId}:v${item.returnVersion}`, variables: { year: String(item.taxYear) } });
+  const fresh = await store.getReturn(returnId);
   if (fresh) {
     await store.updateWorkflow(returnId, {
       ...fresh,
@@ -2301,11 +2714,12 @@ export async function deliverFinalReturn(profileId: string, returnId: string, fo
 export async function requestSignatures(profileId: string, returnId: string) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!item) throw new Error("Return not found.");
-  await ensureAuthorizations(profileId, returnId, item.returnVersion);
+  await ensureAuthorizations(profileId, returnId, item.returnVersion, staff.id);
   await store.addMessage({ profileId, returnId, authorId: staff.id, authorRole: "staff", kind: "event", body: `Asked for Form 8879 on version ${item.returnVersion}.` });
-  const fresh = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  await emailClient({ profileId, template: "sign_ready", key: `${returnId}:v${item.returnVersion}`, variables: { year: String(item.taxYear) } });
+  const fresh = await store.getReturn(returnId);
   if (fresh) {
     const messages = await store.listMessages(profileId);
     const derived = deriveStage(fresh, requestThreads(messages.filter((row) => row.returnId === returnId)));
@@ -2321,13 +2735,14 @@ export async function requestSignatures(profileId: string, returnId: string) {
 export async function reviseReturn(profileId: string, returnId: string) {
   const staff = await requireProfile("staff");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!item) throw new Error("Return not found.");
   const version = await store.bumpReturnVersion(returnId);
   if (!version) throw new Error("This return changed. Refresh and try again.");
-  await ensureAuthorizations(profileId, returnId, version);
+  await ensureAuthorizations(profileId, returnId, version, staff.id);
   await store.addMessage({ profileId, returnId, authorId: staff.id, authorRole: "staff", kind: "event", body: `Return version ${version}. Form 8879 must be signed again.` });
-  const fresh = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  await emailClient({ profileId, template: "sign_ready", key: `${returnId}:v${version}`, variables: { year: String(item.taxYear) } });
+  const fresh = await store.getReturn(returnId);
   if (fresh) {
     const messages = await store.listMessages(profileId);
     const derived = deriveStage(fresh, requestThreads(messages.filter((row) => row.returnId === returnId)));
@@ -2342,47 +2757,54 @@ export async function reviseReturn(profileId: string, returnId: string) {
 
 export async function attestEfile(returnId: string, form: FormData): Promise<{ error: string } | void> {
   const profile = await requireProfile("client");
-  const signer = String(form.get("signer"));
   const typed = String(form.get("name") ?? "").trim();
-  if (!isEfileSigner(signer) || form.get("confirm") !== "yes") return { error: "Confirm the authorization." };
+  if (form.get("signer") !== "taxpayer" || form.get("confirm") !== "yes") return { error: "Confirm the authorization." };
   const store = getStore();
-  const [fresh, returns, rows] = await Promise.all([store.getProfile(profile.id), store.listReturns(profile.id), store.listAuthorizations(returnId)]);
-  const item = returns.find((row) => row.id === returnId);
-  if (!fresh || !item) return { error: "Return not found." };
-  const expected = signer === "taxpayer" ? fresh.name : fresh.spouseName;
+  const [fresh, item, rows] = await Promise.all([store.getProfile(profile.id), store.getReturn(returnId), store.listAuthorizations(returnId)]);
+  if (!fresh || !item || item.profileId !== profile.id) return { error: "Return not found." };
+  const expected = fresh.name;
   const signature = form.get("signature");
   const png = signature instanceof File && signature.size > 0 && signature.size <= 2 * 1024 * 1024 ? Buffer.from(await signature.arrayBuffer()) : null;
   const ink = png && isPng(png) ? png : null;
   if (typed && (!expected.trim() || !sameName(typed, expected))) return { error: "Type the name on this return." };
   if (!ink && (!expected.trim() || !sameName(typed, expected))) return { error: "Sign the return." };
-  const current = rows.find((row) => row.signer === signer && row.returnVersion === item.returnVersion && row.status === "needed");
+  const current = rows.find((row) => row.signer === "taxpayer" && row.returnVersion === item.returnVersion && row.status === "needed");
   if (!current) return { error: "This version does not need that signature." };
   const headerList = await headers();
-  let fileNote = typed ? `Attested ${typed}.` : "Signed in the portal.";
-  if (ink) {
-    const saved = await store.addDocument({
-      profileId: profile.id,
-      returnId,
-      kind: "other",
-      filename: returnSignatureFilename(signer),
-      contentType: "image/png",
-      bytes: ink,
-    });
-    try {
-      await syncDocument(saved.id);
-    } catch {
-      // A Drive failure must not block the signature.
-    }
-    fileNote = `${typed ? `Attested ${typed}. ` : ""}Signed in the portal. File ${saved.id}.`;
+  const signedAt = new Date();
+  const where = `${headerList.get("x-forwarded-for") ?? "local"}. ${(headerList.get("user-agent") ?? "unknown").slice(0, 180)}`;
+  const attested = `${typed ? `Attested ${typed}. ` : ""}Signed in the portal. ${where}`;
+  const record = await buildEfileRecord({
+    signer: "taxpayer",
+    signerName: fresh.name,
+    taxpayerName: fresh.name,
+    taxYear: item.taxYear,
+    entity: item.entity,
+    returnVersion: item.returnVersion,
+    signed: { at: signedAt, typedName: typed, signaturePng: ink, evidence: attested },
+  });
+  const saved = await store.addDocument({
+    profileId: profile.id,
+    returnId,
+    kind: "other",
+    filename: efileRecordName({ signer: "taxpayer", taxYear: item.taxYear, returnVersion: item.returnVersion }),
+    contentType: "application/pdf",
+    bytes: Buffer.from(record),
+  });
+  try {
+    await syncDocument(saved.id);
+  } catch (error) {
+    reportError("Drive copy of the 8879 record failed", error);
   }
   await store.saveAuthorization({
-    returnId, signer, returnVersion: item.returnVersion, method: "attested", status: "signed", signedAt: new Date().toISOString(),
-    evidence: `${fileNote} ${headerList.get("x-forwarded-for") ?? "local"}. ${(headerList.get("user-agent") ?? "unknown").slice(0, 180)}`,
+    returnId, signer: "taxpayer", returnVersion: item.returnVersion, method: "attested", status: "signed", signedAt: signedAt.toISOString(),
+    evidence: `${attested} Record ${saved.id}.`,
   });
   await store.addMessage({
     profileId: profile.id, returnId, authorId: profile.id, authorRole: "client", kind: "event",
-    body: signer === "spouse" ? "Spouse authorized e-file for this return version." : "Authorized e-file for this return version.",
+    body: "Authorized e-file for this return version.",
   });
+  await notifyClientActivity({ clientId: profile.id, returnId, activity: "signed", what: "Form 8879" });
   await runEfileSigned(returnId);
   revalidateReturn(profile.id, returnId);
   redirect("/portal");
@@ -2394,7 +2816,7 @@ export async function recordManualEfile(profileId: string, returnId: string, for
   const note = String(form.get("note") ?? "").trim();
   if (!isEfileSigner(signer) || !note || note.length > 1000) throw new Error("Say how the paper signature was received.");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId && row.profileId === profileId);
+  const item = await store.getReturn(returnId).then((row) => (row && row.profileId === profileId ? row : null));
   if (!item) throw new Error("Return not found.");
   const current = (await store.listAuthorizations(returnId)).find((row) => row.signer === signer && row.returnVersion === item.returnVersion && row.status === "needed");
   if (!current) throw new Error("Ask for Form 8879 on this version first.");

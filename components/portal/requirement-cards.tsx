@@ -2,9 +2,9 @@ import { FileClockIcon, FileSpreadsheetIcon, FolderOpenIcon, IdCardIcon, Receipt
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
 import { UploadField } from "@/components/portal/upload-field";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { advanceRequest, uploadDocument } from "@/lib/actions";
+import { ActionForm, SubmitButton } from "@/components/action-form";
+import { respondToRequest, uploadDocumentForm } from "@/lib/actions";
 import { requirementStatusLabel, requirementTone, type RequirementCardModel } from "@/lib/client-home";
 import type { DocumentKind, DocumentRecord } from "@/lib/types";
 
@@ -94,23 +94,23 @@ export function RequirementCards({ cards, readOnly = false }: { cards: Requireme
             {card.respond && !readOnly ? (
               <div className="grid gap-3">
                 <UploadField
-                  action={advanceRequest.bind(null, card.respond.profileId, card.respond.latestId)}
+                  action={respondToRequest.bind(null, card.respond.profileId, card.respond.latestId)}
                   label={card.files.length > 0 ? "Replace file" : "Upload"}
                   fields={{ kind: card.kind ?? "other" }}
                 />
                 {card.allowUnavailable ? (
-                  <form action={advanceRequest.bind(null, card.respond.profileId, card.respond.latestId)} className="grid gap-2">
+                  <ActionForm action={respondToRequest.bind(null, card.respond.profileId, card.respond.latestId)} className="grid gap-2">
                     <Input name="reason" required maxLength={1000} aria-label="Why you cannot send it" placeholder="Not issued, or when you can send it" />
-                    <Button className="w-fit" size="sm" variant="outline" name="decision" value="unavailable">
+                    <SubmitButton className="w-fit" size="sm" variant="outline" name="decision" value="unavailable" pendingLabel="Sending…">
                       I don&apos;t have this
-                    </Button>
-                  </form>
+                    </SubmitButton>
+                  </ActionForm>
                 ) : null}
               </div>
             ) : null}
             {card.upload && !readOnly ? (
               <UploadField
-                action={uploadDocument}
+                action={uploadDocumentForm}
                 label={card.files.length > 0 ? "Add another file" : "Upload"}
                 fields={{ kind: card.upload.kind, title: card.upload.title, returnId: card.upload.returnId }}
               />

@@ -89,7 +89,7 @@ export function localDeleteTag(db: AutomationTables, id: string): { ok: true } |
 }
 
 export function localListReturnTags(db: AutomationTables): ReturnTag[] {
-  return db.returnTags.map((item) => ({ ...item }));
+  return db.returnTags.map((item) => ({ ...item })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export function localAddReturnTag(db: AutomationTables, returnId: string, tagId: string): { created: boolean; createdAt: string } | { error: string } {
@@ -269,7 +269,7 @@ export async function remoteDeleteTag(client: SupabaseClient, id: string): Promi
 export async function remoteListReturnTags(client: SupabaseClient): Promise<ReturnTag[]> {
   const rows: ReturnTag[] = [];
   for (let start = 0; ; start += 500) {
-    const { data, error } = await client.from("return_tags").select("return_id, tag_id, created_at").range(start, start + 499);
+    const { data, error } = await client.from("return_tags").select("return_id, tag_id, created_at").order("created_at").order("return_id").order("tag_id").range(start, start + 499);
     throwIf(error);
     const page = (data as ReturnTagRow[]).map((row) => ({ returnId: row.return_id, tagId: row.tag_id, createdAt: row.created_at }));
     rows.push(...page);

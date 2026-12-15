@@ -50,5 +50,6 @@ where m.conversation_id is null;
 
 alter table public.conversations enable row level security;
 
+drop policy if exists "staff or own conversations" on public.conversations;
 create policy "staff or own conversations" on public.conversations
   for select using (public.is_staff() or auth.uid() = profile_id);

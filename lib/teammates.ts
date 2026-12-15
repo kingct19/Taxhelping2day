@@ -1,10 +1,10 @@
-export const staffRanks = ["owner", "staff"] as const;
+import { ownerEmails } from "@/lib/firm";
+
+export const staffRanks = ["owner", "admin", "staff"] as const;
 export type StaffRank = (typeof staffRanks)[number];
 
 export const staffStatuses = ["active", "inactive"] as const;
 export type StaffStatus = (typeof staffStatuses)[number];
-
-const ownerEmails = ["taxhelping2day@gmail.com", "kingchandler19@gmail.com"];
 
 export function isStaffRank(value: string): value is StaffRank {
   return staffRanks.some((rank) => rank === value);
@@ -15,7 +15,7 @@ export function isStaffStatus(value: string): value is StaffStatus {
 }
 
 export function startingRank(email: string): StaffRank {
-  return ownerEmails.includes(email.toLowerCase()) ? "owner" : "staff";
+  return ownerEmails().includes(email.toLowerCase()) ? "owner" : "staff";
 }
 
 export function isActiveStaff(profile: { role: string; staffStatus: StaffStatus }): boolean {
@@ -27,10 +27,12 @@ export function staffMayEnter(profile: { role: string; staffStatus: StaffStatus 
   return profile.staffStatus === "active" && listed;
 }
 
-export function rankLabel(rank: StaffRank): "Owner" | "Staff" {
+export function rankLabel(rank: StaffRank): "Owner" | "Admin" | "Staff" {
   switch (rank) {
     case "owner":
       return "Owner";
+    case "admin":
+      return "Admin";
     case "staff":
       return "Staff";
     default: {

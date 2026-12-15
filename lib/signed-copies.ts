@@ -1,7 +1,7 @@
 import { signingPhase } from "@/components/letter-trail";
 import { shortDate } from "@/lib/return-progress";
 import type { PacketSigner } from "@/lib/smartdoc-prefill";
-import type { SignatureKind, SignatureRecord } from "@/lib/types";
+import { templateSignatureKind, type SignatureKind, type SignatureRecord } from "@/lib/types";
 
 export type DocumentPhase = "needed" | "sent" | "opened" | "signed" | "declined";
 export type DocumentAction = "download" | "sign";
@@ -40,21 +40,8 @@ const signatureTitles: Record<SignatureKind, string> = {
   bank: "Payment authorization",
 };
 
-function coveredKind(templateKind: string | null): SignatureKind | null {
-  switch (templateKind) {
-    case "engagement":
-      return "engagement";
-    case "payment":
-      return "bank";
-    case "poa":
-      return "poa";
-    case "poa_spouse":
-      return "poa_spouse";
-    case "poa_business":
-      return "poa_business";
-    default:
-      return null;
-  }
+export function efileRecordId(evidence: string): string | null {
+  return /Record ([0-9a-f-]{36})\./i.exec(evidence)?.[1] ?? null;
 }
 
 function isAudit(name: string): boolean {
@@ -97,7 +84,7 @@ export function signedCopies(input: {
   signatures: SignatureRecord[];
   returns: { id: string; label: string }[];
   previewForKind: (kind: SignatureKind) => string | null;
-  authorizations?: { id: string; returnId: string; signer: string; status: "needed" | "signed"; signedAt: string | null; preview?: string | null }[];
+  authorizations?: { id: string; returnId: string; signer: string; status: "needed" | "signed"; signedAt: string | null; preview?: string | null; recordId?: string | null; byEmail?: boolean }[];
 }): SignedCopy[] {
   const labels = new Map(input.returns.map((item) => [item.id, item.label]));
   const copies: SignedCopy[] = [];
@@ -106,12 +93,13 @@ export function signedCopies(input: {
     const where = labels.get(packet.returnId);
     const phase = signingPhase(packet.status, packet.signer);
     if (phase !== "signed") {
-      const href = phase === "declined" ? null : signHref(packet.signUrl);
+      const spouseCopy = packet.templateKind === "poa_spouse";
+      const href = phase === "declined" || spouseCopy ? null : signHref(packet.signUrl);
       copies.push({
         id: packet.id,
         returnId: packet.returnId,
         title: packet.templateName || "Document",
-        detail: phase === "declined" ? "Ask the firm to send another copy." : "Needs your signature",
+        detail: phase === "declined" ? "Ask the firm to send another copy." : spouseCopy ? "Your spouse signs from the link emailed to them" : "Needs your signature",
         href,
         external: Boolean(href),
         action: href ? "sign" : null,
@@ -122,7 +110,7 @@ export function signedCopies(input: {
       continue;
     }
     const when = packet.signedAt ? `Signed ${shortDate(packet.signedAt)}` : "Signed";
-    const kind = coveredKind(packet.templateKind);
+    const kind = templateSignatureKind(packet.templateKind);
     packet.files.forEach((file, index) => {
       if (isAudit(file.name)) return;
       if (kind) covered.add(kind);
@@ -158,14 +146,17 @@ export function signedCopies(input: {
   for (const authorization of input.authorizations ?? []) {
     const where = labels.get(authorization.returnId);
     const pending = authorization.status === "needed";
+    const record = !pending && authorization.recordId ? `/files/documents/${authorization.recordId}` : null;
     copies.push({
       id: authorization.id,
       returnId: authorization.returnId,
       title: `Form 8879 · ${authorization.signer}`,
-      detail: pending ? "Needs your signature" : [where, authorization.signedAt ? `Signed ${shortDate(authorization.signedAt)}` : "Signed"].filter(Boolean).join(" · "),
-      href: pending ? `/portal/documents?return=${authorization.returnId}#finished-return` : null,
+      detail: pending
+        ? authorization.byEmail ? "Signs from the link emailed to them" : "Needs your signature"
+        : [where, authorization.signedAt ? `Signed ${shortDate(authorization.signedAt)}` : "Signed"].filter(Boolean).join(" · "),
+      href: pending ? (authorization.byEmail ? null : `/portal/documents?return=${authorization.returnId}#finished-return`) : record,
       external: false,
-      action: pending ? "sign" : null,
+      action: pending ? (authorization.byEmail ? null : "sign") : record ? "download" : null,
       phase: pending ? "needed" : "signed",
       preview: authorization.preview ?? null,
       signedAt: pending ? null : authorization.signedAt,
@@ -174,7 +165,8 @@ export function signedCopies(input: {
   return copies.sort((left, right) => phaseRank(left.phase) - phaseRank(right.phase) || (right.signedAt ?? "").localeCompare(left.signedAt ?? ""));
 }
 
-export function copiesForReturn(copies: SignedCopy[], returnId: string | null): SignedCopy[] {
-  if (!returnId) return copies;
-  return copies.filter((copy) => copy.returnId === returnId);
+export const accountFolder = "account";
+
+export function copiesInFolder(copies: SignedCopy[], folderId: string): SignedCopy[] {
+  return copies.filter((copy) => (copy.returnId ?? accountFolder) === folderId);
 }

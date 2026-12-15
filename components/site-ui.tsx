@@ -10,17 +10,7 @@ export const buttonLight =
 export const buttonDark =
   "inline-flex items-center justify-center rounded-md bg-foreground px-5 py-2.5 text-sm text-background transition-colors hover:bg-foreground/85";
 
-export function SectionIntro({
-  eyebrow,
-  title,
-  lede,
-  action,
-}: {
-  eyebrow: string;
-  title: string;
-  lede?: string;
-  action?: React.ReactNode;
-}) {
+export function SectionIntro({ eyebrow, title, lede, action }: { eyebrow: string; title: string; lede?: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-8 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between">
       <div className="flex max-w-2xl flex-col gap-3">

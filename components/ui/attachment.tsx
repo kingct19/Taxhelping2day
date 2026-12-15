@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 
 export function Attachment({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("flex max-w-full items-center gap-2 rounded-lg border bg-card px-2 py-1.5", className)}>{children}</div>;

@@ -14,31 +14,9 @@ export type InboxFilter =
   | { type: "view"; id: InboxViewId }
   | { type: "team"; id: TeamInboxId };
 
-export type SavedReply = { id: string; title: string; body: string };
-
 export const defaultSuggestions = [
   "Could you send the documents still open on this file?",
   "I will review this and write back shortly.",
-];
-
-export const savedReplies: SavedReply[] = [
-  { id: "greeting", title: "Greeting", body: "Hi — thanks for writing. I am looking at your file now." },
-  {
-    id: "documents",
-    title: "Ask for documents",
-    body: "Could you send the documents still open on this file? A photo or a PDF is fine.",
-  },
-  {
-    id: "closing",
-    title: "Closing",
-    body: "Thanks. I will close this for now — reply here if you need anything else.",
-  },
-];
-
-export const copilotPrompts = [
-  "Summarize this conversation",
-  "Draft a reply",
-  "What is the client asking for?",
 ];
 
 const priorityRank: Record<ConversationPriority, number> = {

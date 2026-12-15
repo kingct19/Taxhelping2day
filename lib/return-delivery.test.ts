@@ -15,4 +15,9 @@ describe("deliveredReturn", () => {
     expect(deliveredReturn([message, newer, { ...message, kind: "event", documentId: "doc-3" }], "return-1")?.documentId).toBe("doc-2");
     expect(deliveredReturn([message], "return-2")).toBeNull();
   });
+
+  it("still finds returns delivered with the earlier wording", () => {
+    const earlier = { ...message, body: "Please review and sign return, if you have any questions or would like to set an appointment for a call to go over your return to message us @ taxhelping2day@gmail.com" };
+    expect(deliveredReturn([earlier], "return-1")?.documentId).toBe("doc-1");
+  });
 });

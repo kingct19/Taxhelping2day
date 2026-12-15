@@ -16,6 +16,7 @@ const hours = Array.from({ length: 24 }, (_, hour) => {
 const events = [
   { id: "assigned", label: "Return assigned to you", description: "When a teammate assigns you a return." },
   { id: "reply", label: "New client message", description: "When a client replies on a return you own." },
+  { id: "activity", label: "Client uploads and signatures", description: "When a client uploads a file, signs, or cancels a return you own." },
   { id: "mention", label: "Mentions", description: "When someone @mentions you in a note." },
   { id: "review", label: "Review assigned", description: "When a return is assigned to you for review." },
   { id: "due", label: "Due soon", description: "When a return is approaching its due date." },

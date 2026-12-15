@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { cn } from "cn";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 
 const CommandContext = createContext<{ query: string; setQuery: (value: string) => void } | null>(null);

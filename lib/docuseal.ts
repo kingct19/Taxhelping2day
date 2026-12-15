@@ -1,10 +1,19 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { runDocumentsReady } from "@/lib/automation-run";
-import { draftEngagementInvoice, syncSignature } from "@/lib/integrations/sync";
+import { notifyClientActivity } from "@/lib/notifications";
+import { isEfileExternalId, syncSpouseEfile } from "@/lib/efile-signing";
+import { draftEngagementInvoice } from "@/lib/integrations/invoicing";
+import { syncSignature } from "@/lib/integrations/sync";
 import { bothPartyDocuments } from "@/lib/practice-smartdocs";
 import { localPacketDb } from "@/lib/signing-local";
+import { reportError } from "@/lib/monitoring";
+import { fileTransferTimeoutMs, providerFetch } from "@/lib/provider-fetch";
 import { getStore } from "@/lib/store";
+import type { TeamReturn } from "@/lib/return-workflow";
+import { templateSignatureKind, type SignatureKind } from "@/lib/types";
+
+const finishingStatus = "finishing";
 
 export function packetDb() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -46,7 +55,8 @@ export async function templatePreviewUrls(): Promise<Map<number, string>> {
       let body: TemplatePage;
       try {
         body = await signingApi(`/templates?${query}`);
-      } catch {
+      } catch (error) {
+        reportError("DocuSeal template list failed", error);
         break;
       }
       const rows = body.data ?? [];
@@ -63,7 +73,7 @@ export async function templatePreviewUrls(): Promise<Map<number, string>> {
 }
 
 export async function signingApi(path: string, body?: unknown) {
-  const response = await fetch("https://api.docuseal.com" + path, {
+  const response = await providerFetch("https://api.docuseal.com" + path, {
     method: body ? "POST" : "GET", cache:"no-store", redirect:"error",
     headers:{"X-Auth-Token":process.env.DOCUSEAL_API_KEY!, "Content-Type":"application/json"},
     body:body ? JSON.stringify(body) : undefined,
@@ -102,10 +112,12 @@ export async function syncSubmission(submissionId: number) {
   if (!db) throw new Error("Signing storage unavailable.");
   const submission: Submission = await signingApi(`/submissions/${submissionId}`);
   const key = submission.submitters.find(person => person.external_id)?.external_id;
-  if (submission.id !== submissionId || !key || !/^[0-9a-f-]{36}$/i.test(key)) return;
+  if (submission.id !== submissionId || !key) return;
+  if (isEfileExternalId(key)) return syncSpouseEfile(submission, key);
+  if (!/^[0-9a-f-]{36}$/i.test(key)) return;
   const {data:packet,error} = await db.from("signing_packets").select("*").eq("id",key).maybeSingle();
   if (error) throw error;
-  if (!packet || packet.status === "completed" || (packet.submission_id && packet.submission_id !== submissionId)) return;
+  if (!packet || packet.status === "completed" || packet.status === finishingStatus || (packet.submission_id && packet.submission_id !== submissionId)) return;
   if (!submission.submitters.some(p => p.external_id === key && p.email.toLowerCase() === packet.recipient.toLowerCase())) return;
   const states = signerStates(submission);
   const templateId = Number(process.env.DOCUSEAL_ENGAGEMENT_TEMPLATE_ID);
@@ -113,12 +125,11 @@ export async function syncSubmission(submissionId: number) {
     ? await db.from("signing_templates").select("kind").eq("id", packet.template_ref).maybeSingle()
     : null;
   if (marked?.error) throw marked.error;
-  const kind = marked?.data?.kind;
-  const engagementLetter = kind === "engagement" || (templateId > 0 && Number(packet.template_id) === templateId);
-  const paymentAuthorization = kind === "payment";
+  const engagementLetter = marked?.data?.kind === "engagement" || (templateId > 0 && Number(packet.template_id) === templateId);
+  const signatureKind = engagementLetter ? "engagement" : templateSignatureKind(marked?.data?.kind);
   const store = getStore();
-  const taxReturn = engagementLetter || paymentAuthorization ? (await store.listTeamReturns()).find((item) => item.id === packet.return_id) : undefined;
-  if (taxReturn && submission.submitters.some((person) => person.opened_at)) {
+  const taxReturn = signatureKind ? await store.getReturn(packet.return_id) : null;
+  if (engagementLetter && taxReturn && submission.submitters.some((person) => person.opened_at)) {
     const noted = (await store.listMessages(taxReturn.profileId)).some((message) => message.returnId === taxReturn.id && message.body === "Opened the engagement letter.");
     if (!noted) {
       await store.addMessage({
@@ -131,64 +142,101 @@ export async function syncSubmission(submissionId: number) {
       });
     }
   }
-  const files: {name:string;path:string}[] = [];
-  if (submission.status === "completed") {
-    if (!submission.documents?.length) throw new Error("Signed packet is not yet available.");
-    const sources = [...submission.documents];
-    if (submission.audit_log_url) sources.push({name:"Signature audit log",url:submission.audit_log_url});
-    let engagementPdf: Buffer | null = null;
-    for (const [i, source] of sources.entries()) {
-      const url = new URL(source.url);
-      if (url.protocol !== "https:" || !(url.hostname === "docuseal.com" || url.hostname.endsWith(".docuseal.com"))) throw new Error("Unexpected signing file host.");
-      const pdf = await fetch(url, {cache:"no-store"});
-      if (!pdf.ok) throw new Error("Signed file unavailable.");
-      const bytes = Buffer.from(await pdf.arrayBuffer());
-      if (bytes.subarray(0,5).toString() !== "%PDF-") throw new Error("Expected a PDF.");
-      if (i === 0) engagementPdf = bytes;
-      const path = `packets/${packet.id}/${i}.pdf`;
-      const result = await db.storage.from("portal-files").upload(path, bytes, {contentType:"application/pdf",upsert:true});
-      if (result.error) throw result.error;
-      files.push({path,name:source.name});
-    }
-    if (engagementPdf && taxReturn && (engagementLetter || paymentAuthorization)) {
-      const signatureKind = engagementLetter ? "engagement" : "bank";
-      const signed = await store.listSignatures(taxReturn.profileId);
-      if (!signed.some((item) => item.kind === signatureKind) || engagementLetter) {
-        const saved = await store.addSignature({
-          profileId: taxReturn.profileId,
-          kind: signatureKind,
-          ip: "docuseal",
-          userAgent: "docuseal",
-          bytes: engagementPdf,
-        });
-        await syncSignature(saved.id);
-        if (engagementLetter) {
-          const open = (await store.listTeamReturns()).filter((item) => item.profileId === taxReturn.profileId && !item.archivedAt);
-          for (const item of open) {
-            const services = item.services.length > 0 ? [...item.services] : ["tax_return" as const];
-            await store.updateWorkflow(item.id, { ...item, desk: { ...item.desk, letterServices: services } });
-          }
-          await draftEngagementInvoice(taxReturn.id);
-        }
-        await store.addMessage({
-          profileId: taxReturn.profileId,
-          returnId: taxReturn.id,
-          authorId: taxReturn.profileId,
-          authorRole: "client",
-          kind: "event",
-          body: engagementLetter ? "Signed the engagement letter." : "Signed the payment authorization.",
-        });
-      }
-      if (engagementLetter) await runDocumentsReady(taxReturn.profileId, taxReturn.id);
+  if (submission.status !== "completed") {
+    const updated = await db.from("signing_packets").update({
+      submission_id: submissionId,
+      status: submission.status,
+      signer_states: states,
+    }).eq("id", key).neq("status", "completed").neq("status", finishingStatus);
+    if (updated.error) throw updated.error;
+    return;
+  }
+  if (!submission.documents?.length) throw new Error("Signed packet is not yet available.");
+  const claimed = await db.from("signing_packets").update({ submission_id: submissionId, status: finishingStatus, signer_states: states })
+    .eq("id", key).neq("status", "completed").neq("status", finishingStatus).select("id");
+  if (claimed.error) throw claimed.error;
+  if (!Array.isArray(claimed.data) || claimed.data.length === 0) return;
+  try {
+    const files = await storeSignedFiles(db, packet.id, submission);
+    if (taxReturn && signatureKind) await recordSignature(taxReturn, signatureKind, files.firstPdf);
+    const updated = await db.from("signing_packets").update({ status: "completed", files: files.list }).eq("id", key).eq("status", finishingStatus);
+    if (updated.error) throw updated.error;
+  } catch (error) {
+    await db.from("signing_packets").update({ status: packet.status }).eq("id", key).eq("status", finishingStatus);
+    throw error;
+  }
+}
+
+async function storeSignedFiles(db: NonNullable<ReturnType<typeof packetDb>>, packetId: string, submission: Submission) {
+  const sources = [...submission.documents];
+  if (submission.audit_log_url) sources.push({name:"Signature audit log",url:submission.audit_log_url});
+  const list: {name:string;path:string}[] = [];
+  let firstPdf: Buffer | null = null;
+  for (const [i, source] of sources.entries()) {
+    const url = new URL(source.url);
+    if (url.protocol !== "https:" || !(url.hostname === "docuseal.com" || url.hostname.endsWith(".docuseal.com"))) throw new Error("Unexpected signing file host.");
+    const pdf = await providerFetch(url, {cache:"no-store"}, fileTransferTimeoutMs);
+    if (!pdf.ok) throw new Error("Signed file unavailable.");
+    const bytes = Buffer.from(await pdf.arrayBuffer());
+    if (bytes.subarray(0,5).toString() !== "%PDF-") throw new Error("Expected a PDF.");
+    if (i === 0) firstPdf = bytes;
+    const path = `packets/${packetId}/${i}.pdf`;
+    const result = await db.storage.from("portal-files").upload(path, bytes, {contentType:"application/pdf",upsert:true});
+    if (result.error) throw result.error;
+    list.push({path,name:source.name});
+  }
+  return { list, firstPdf };
+}
+
+function signedEvent(kind: SignatureKind): string {
+  switch (kind) {
+    case "engagement":
+      return "Signed the engagement letter.";
+    case "bank":
+      return "Signed the payment authorization.";
+    case "poa":
+      return "Signed Form 2848 as the taxpayer.";
+    case "poa_spouse":
+      return "Signed Form 2848 as the spouse.";
+    case "poa_business":
+      return "Signed Form 2848 for the business.";
+    default: {
+      const unhandled: never = kind;
+      return unhandled;
     }
   }
-  const updated = await db.from("signing_packets").update({
-    submission_id: submissionId,
-    status: submission.status,
-    files,
-    signer_states: states,
-  }).eq("id", key).neq("status", "completed");
-  if (updated.error) throw updated.error;
+}
+
+async function recordSignature(taxReturn: TeamReturn, kind: SignatureKind, pdf: Buffer | null) {
+  if (!pdf) return;
+  const store = getStore();
+  if (kind === "bank" && (await store.listSignatures(taxReturn.profileId)).some((item) => item.kind === "bank")) return;
+  const saved = await store.addSignature({
+    profileId: taxReturn.profileId,
+    kind,
+    ip: "docuseal",
+    userAgent: "docuseal",
+    bytes: pdf,
+  });
+  await syncSignature(saved.id);
+  if (kind === "engagement") {
+    const open = (await store.listTeamReturns(taxReturn.profileId)).filter((item) => item.profileId === taxReturn.profileId && !item.archivedAt);
+    for (const item of open) {
+      const services = item.services.length > 0 ? [...item.services] : ["tax_return" as const];
+      await store.updateWorkflow(item.id, { ...item, desk: { ...item.desk, letterServices: services } });
+    }
+    await draftEngagementInvoice(taxReturn.id);
+  }
+  await store.addMessage({
+    profileId: taxReturn.profileId,
+    returnId: taxReturn.id,
+    authorId: taxReturn.profileId,
+    authorRole: "client",
+    kind: "event",
+    body: signedEvent(kind),
+  });
+  await notifyClientActivity({ clientId: taxReturn.profileId, returnId: taxReturn.id, activity: "signed", what: signedEvent(kind).replace(/^Signed /, "").replace(/\.$/, "") });
+  if (kind === "engagement") await runDocumentsReady(taxReturn.profileId, taxReturn.id);
 }
 
 export async function refreshOpenPackets(returnIds: string[]) {
@@ -205,7 +253,8 @@ export async function refreshOpenPackets(returnIds: string[]) {
     seen.add(submissionId);
     try {
       await syncSubmission(submissionId);
-    } catch {
+    } catch (error) {
+      reportError("DocuSeal packet refresh failed", error);
       // Keep the last status stored for this packet.
     }
   }

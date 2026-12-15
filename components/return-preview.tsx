@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 const frameHeight = "32rem";
 const frameStyle = { colorScheme: "light" as const, backgroundColor: "#fff" };
 
-export function ReturnPreview({ name, src }: { name: string; src: string }) {
+export function ReturnPreview({ name, src, downloadHref }: { name: string; src: string; downloadHref?: string }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -33,7 +33,12 @@ export function ReturnPreview({ name, src }: { name: string; src: string }) {
         </div>
       )}
       {open ? null : (
-        <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setOpen(true)}>Open in the portal</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setOpen(true)}>Open in the portal</Button>
+          {downloadHref ? (
+            <Button nativeButton={false} variant="outline" size="sm" className="w-fit" render={<a href={downloadHref} download={name} />}>Download</Button>
+          ) : null}
+        </div>
       )}
     </div>
   );

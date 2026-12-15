@@ -23,10 +23,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
 import { saveEngagementFacts } from "@/lib/actions";
+import { bookkeepingTierLabel, bookkeepingTiers } from "@/lib/fee-schedule";
 import { returnFieldClass } from "@/lib/return-progress";
 import { serviceLabel, sourceLabel } from "@/lib/return-workflow";
 import type { ServiceChoices } from "@/lib/return-desk";
 import { leadSources, serviceLines, type Invoice, type LeadSource, type ServiceLine } from "@/lib/types";
+import type { BillingDesk } from "@/lib/integrations/invoicing-provider";
 
 type Person = { id: string; name: string };
 type FormAction = (data: FormData) => Promise<void>;
@@ -51,9 +53,9 @@ export function ReturnActions({
   services,
   serviceChoices,
   invoice,
-  quickBooks = false,
-  quickBooksHref = null,
+  billing = null,
   canSendInvoice = false,
+  billingLocked = false,
 }: {
   assignAction: FormAction;
   advanceAction: FormAction | null;
@@ -74,9 +76,9 @@ export function ReturnActions({
   services: ServiceLine[];
   serviceChoices: ServiceChoices;
   invoice: Invoice | null;
-  quickBooks?: boolean;
-  quickBooksHref?: string | null;
+  billing?: BillingDesk | null;
   canSendInvoice?: boolean;
+  billingLocked?: boolean;
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
   const [advanceOpen, setAdvanceOpen] = useState(false);
@@ -229,9 +231,17 @@ export function ReturnActions({
               ))}
               <label className="flex items-center gap-2">
                 <input type="checkbox" name="audit" value="yes" defaultChecked={serviceChoices.auditRequested} />
-                Audit representation, billed by the hour
+                Audit representation (court and travel billed by the hour)
               </label>
             </fieldset>
+            {pickedServices.includes("bookkeeping") ? (
+              <label className="grid gap-1">
+                Bookkeeping level
+                <select name="bookkeepingTier" defaultValue={serviceChoices.bookkeepingTier} className={returnFieldClass}>
+                  {bookkeepingTiers.map((tier) => <option key={tier} value={tier}>{bookkeepingTierLabel(tier)}</option>)}
+                </select>
+              </label>
+            ) : null}
             {pickedServices.includes("bookkeeping") ? (
               <label className="grid gap-1">
                 Bookkeeping months
@@ -255,9 +265,9 @@ export function ReturnActions({
         profileId={profileId}
         returnId={returnId}
         invoice={invoice}
-        quickBooks={quickBooks}
-        quickBooksHref={quickBooksHref}
+        billing={billing}
         canSendInvoice={canSendInvoice}
+        locked={billingLocked}
       />
 
       {openYearAction ? (

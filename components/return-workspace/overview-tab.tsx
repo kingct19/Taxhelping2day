@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { QuickBooksLogo } from "@/components/logos/quickbooks";
+import { BillingLogo } from "@/components/logos/billing-logo";
 import { InvoiceDialog } from "@/components/return-workspace/invoice-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { readinessLabel, type WorkAction, type WorkflowState } from "@/lib/retur
 import { readinessTone, type StatusTone } from "@/lib/status-tone";
 import { cn } from "@/lib/utils";
 import type { InvoiceStatus, Message } from "@/lib/types";
+import type { BillingDesk } from "@/lib/integrations/invoicing-provider";
 
 function actionVerb(action: WorkAction): string {
   if (action.id.startsWith("doc:")) return "Review";
@@ -114,9 +115,9 @@ export function OverviewTab({
   authors,
   invoice,
   notice = null,
-  quickBooks = false,
-  quickBooksHref = null,
+  billing = null,
   canSendInvoice = false,
+  billingLocked = false,
 }: {
   profileId: string;
   returnId: string;
@@ -125,9 +126,9 @@ export function OverviewTab({
   authors: Map<string, string>;
   invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
   notice?: ReactNode;
-  quickBooks?: boolean;
-  quickBooksHref?: string | null;
+  billing?: BillingDesk | null;
   canSendInvoice?: boolean;
+  billingLocked?: boolean;
 }) {
   const recent = [...messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
   const canceled = state.summary.length === 1 && state.summary[0]?.label === "Status" ? state.summary[0].value : null;
@@ -171,22 +172,22 @@ export function OverviewTab({
                     {detail ? <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">{detail}</p> : null}
                     <p className="mt-1 text-xs text-muted-foreground">{actionContext(action)}</p>
                   </div>
-                  {action.id === "payment" && action.who === "Client" && quickBooksHref ? (
-                    <Button nativeButton={false} size="sm" variant={variant} className="shrink-0" render={<a href={quickBooksHref} target="_blank" rel="noreferrer" />}>
-                      <QuickBooksLogo title="" data-icon="inline-start" />
-                      Open in QuickBooks
+                  {action.id === "payment" && action.who === "Client" && billing?.externalUrl ? (
+                    <Button nativeButton={false} size="sm" variant={variant} className="shrink-0" render={<a href={billing.externalUrl} target="_blank" rel="noreferrer" />}>
+                      <BillingLogo provider={billing.provider} title="" data-icon="inline-start" />
+                      Open in {billing.label}
                     </Button>
                   ) : action.id === "payment" ? (
                     <InvoiceDialog
                       profileId={profileId}
                       returnId={returnId}
                       invoice={invoice}
-                      quickBooks={quickBooks}
-                      quickBooksHref={quickBooksHref}
+                      billing={billing}
                       canSendInvoice={canSendInvoice}
+                      locked={billingLocked}
                       trigger={
                         <Button type="button" size="sm" variant={variant} className="shrink-0">
-                          <QuickBooksLogo title="" data-icon="inline-start" />
+                          {billing ? <BillingLogo provider={billing.provider} title="" data-icon="inline-start" /> : null}
                           {actionVerb(action)}
                         </Button>
                       }

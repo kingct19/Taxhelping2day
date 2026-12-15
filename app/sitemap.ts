@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
 import { siteUrl } from "@/lib/firm";
-import { areas, services } from "@/lib/site-content";
+import { getAreas, getServices } from "@/lib/cms";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const [services, areas] = await Promise.all([getServices(), getAreas()]);
   const paths = [
     "",
     "/services",
@@ -16,6 +17,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/faq",
     "/privacy",
     "/disclaimer",
+    "/terms",
     "/site-map",
     "/photo-credits",
     ...services.map((service) => `/services/${service.slug}`),

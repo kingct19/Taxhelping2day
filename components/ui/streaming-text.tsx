@@ -2,7 +2,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CopyButton } from "@/components/ui/copy-button";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { Alert, ArrowUpRight, Refresh } from "@/lib/icons";
 import { ease } from "@/lib/motion";
 

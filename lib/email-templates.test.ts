@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultEmailTemplates, emailTemplateIds, fillTemplate, readEmailTemplates, resendHtml, resendMarkup, reservedResendVariable, toDisplay, toStored } from "@/lib/email-templates";
+import { defaultEmailTemplates, emailTemplateFields, emailTemplateIds, emailTokenList, fillTemplate, readEmailTemplates, resendHtml, resendMarkup, reservedResendVariable, toDisplay, toStored } from "@/lib/email-templates";
 import { formatFrom, parseFromHeader, readResendConfig } from "@/lib/integrations/resend";
 
 describe("email templates", () => {
@@ -40,5 +40,22 @@ describe("email templates", () => {
       fromEmail: "hello@taxhelping2day.com",
     });
     expect(readResendConfig({ fromName: "Desk", fromEmail: "not-an-email", templates: {} }).fromEmail).toBe("");
+  });
+});
+
+describe("each default template", () => {
+  const templates = defaultEmailTemplates();
+
+  it("appears in settings", () => {
+    expect(emailTemplateFields.map((field) => field.id).sort()).toEqual([...emailTemplateIds].sort());
+  });
+
+  it.each(emailTemplateFields)("$id fills every token and names it for editors", (field) => {
+    const source = `${templates[field.id].subject}\n${templates[field.id].body}`;
+    const declared = [...field.tokens.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]);
+    const used = new Set([...source.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]));
+    expect(fillTemplate(source, Object.fromEntries(declared.map((token) => [token, "x"])))).not.toMatch(/\{\{/);
+    expect(emailTokenList(source)).toHaveLength(used.size);
+    expect(reservedResendVariable(resendMarkup(source).variables)).toBeNull();
   });
 });

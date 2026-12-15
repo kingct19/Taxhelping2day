@@ -11,5 +11,6 @@ create table if not exists public.tasks (
 
 alter table public.tasks enable row level security;
 
+drop policy if exists "staff tasks" on public.tasks;
 create policy "staff tasks" on public.tasks
   for all using (public.is_staff()) with check (public.is_staff());

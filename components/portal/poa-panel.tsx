@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { signDocument } from "@/lib/actions";
+import { ActionForm, SubmitButton } from "@/components/action-form";
+import { signDocumentForm } from "@/lib/actions";
 import { firm } from "@/lib/firm";
 import { poaKind, poaPartyLabel, type PoaParty } from "@/lib/intake-forms";
 import type { Profile, SignatureRecord } from "@/lib/types";
 import { SignaturePad } from "@/components/signature-pad";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 
 export function PoaPanel({
   profile,
@@ -26,7 +26,7 @@ export function PoaPanel({
       <Alert>
         <AlertTitle>{poaPartyLabel(party)}</AlertTitle>
         <AlertDescription>
-          {who} is the taxpayer on this Form 2848. {firm.representative} is the representative. A drawn signature is accepted by the IRS only when the firm uploads the PDF at IRS.gov/Submit2848. This portal does not send the form to the IRS.
+          {who} is the taxpayer on this Form 2848. {firm.representative} is the representative. A drawn or typed signature is accepted by the IRS only when the firm uploads the PDF at IRS.gov/Submit2848. This portal does not send the form to the IRS.
         </AlertDescription>
       </Alert>
       {signed ? (
@@ -34,7 +34,7 @@ export function PoaPanel({
           Download signed Form 2848
         </a>
       ) : (
-        <form action={readOnly ? undefined : signDocument} className="flex flex-col gap-4">
+        <ActionForm action={signDocumentForm} className="flex flex-col gap-4">
           <input type="hidden" name="kind" value={poaKind(party)} />
           {party === "spouse" ? (
             <label className="grid gap-1 text-sm">
@@ -46,12 +46,12 @@ export function PoaPanel({
             Tax years covered: {profile.taxYears || "Enter your tax years in your profile"}.{" "}
             <Link href="/portal/profile" className="underline">Edit profile</Link>
           </p>
-          <SignaturePad />
-          <Button type="submit" disabled={readOnly || !ready}>
+          <SignaturePad allowType defaultName={party === "spouse" ? profile.spouseName : profile.name} />
+          <SubmitButton disabled={readOnly || !ready} pendingLabel="Signing…">
             Sign Form 2848
-          </Button>
+          </SubmitButton>
           {!ready ? <p className="text-sm text-muted-foreground">Save the name, address, taxpayer ID, and tax years before signing.</p> : null}
-        </form>
+        </ActionForm>
       )}
     </section>
   );

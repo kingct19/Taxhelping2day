@@ -1,4 +1,19 @@
-export const emailTemplateIds = ["reminder", "correction", "assigned", "review", "mention", "reply", "due", "digest"] as const;
+export const emailTemplateIds = [
+  "reminder",
+  "correction",
+  "message",
+  "requested",
+  "sign_ready",
+  "filing_accepted",
+  "filing_rejected",
+  "assigned",
+  "review",
+  "mention",
+  "reply",
+  "activity",
+  "due",
+  "digest",
+] as const;
 export type EmailTemplateId = (typeof emailTemplateIds)[number];
 
 export type EmailTemplate = { subject: string; body: string };
@@ -7,10 +22,16 @@ export type EmailTemplates = Record<EmailTemplateId, EmailTemplate>;
 export const emailTemplateFields: { id: EmailTemplateId; label: string; audience: "Clients" | "Team"; tokens: string }[] = [
   { id: "reminder", label: "Reminder to send a document", audience: "Clients", tokens: "{{client_name}} {{firm_name}} {{portal_link}} {{item}}" },
   { id: "correction", label: "Ask them to send a file again", audience: "Clients", tokens: "{{client_name}} {{firm_name}} {{portal_link}} {{reason}}" },
+  { id: "message", label: "You have a new message", audience: "Clients", tokens: "{{client_name}} {{firm_name}} {{portal_link}}" },
+  { id: "requested", label: "New items requested", audience: "Clients", tokens: "{{client_name}} {{firm_name}} {{portal_link}}" },
+  { id: "sign_ready", label: "Your return is ready to review and sign", audience: "Clients", tokens: "{{client_name}} {{year}} {{firm_name}} {{portal_link}}" },
+  { id: "filing_accepted", label: "Your return was accepted", audience: "Clients", tokens: "{{client_name}} {{year}} {{place}} {{firm_name}} {{portal_link}}" },
+  { id: "filing_rejected", label: "Your return needs a correction from you", audience: "Clients", tokens: "{{client_name}} {{year}} {{place}} {{firm_name}} {{portal_link}}" },
   { id: "assigned", label: "A return was assigned to you", audience: "Team", tokens: "{{client_name}} {{year}} {{entity}} {{link}} {{firm_name}}" },
   { id: "review", label: "A return is ready for your review", audience: "Team", tokens: "{{client_name}} {{year}} {{entity}} {{link}} {{firm_name}}" },
   { id: "mention", label: "Someone mentioned you", audience: "Team", tokens: "{{author}} {{message}} {{link}} {{firm_name}}" },
   { id: "reply", label: "A client sent a message", audience: "Team", tokens: "{{client_name}} {{message}} {{link}} {{firm_name}}" },
+  { id: "activity", label: "A client uploaded, signed, or canceled", audience: "Team", tokens: "{{client_name}} {{action}} {{link}} {{firm_name}}" },
   { id: "due", label: "A return is due soon", audience: "Team", tokens: "{{client_name}} {{year}} {{entity}} {{due}} {{link}} {{firm_name}}" },
   { id: "digest", label: "Morning summary", audience: "Team", tokens: "{{firm_name}} {{date}} {{summary}} {{lines}} {{link}}" },
 ];
@@ -24,6 +45,30 @@ export function defaultEmailTemplates(): EmailTemplates {
     correction: {
       subject: "A document needs a correction",
       body: "A document on your tax return needs a correction. Sign in to see what to send. {{portal_link}}",
+    },
+    message: {
+      subject: "You have a new message from {{firm_name}}",
+      body: "Hi {{client_name}},\n\n{{firm_name}} sent you a message. Sign in to your portal to read it and reply.\n\n{{portal_link}}",
+    },
+    requested: {
+      subject: "{{firm_name}} needs a few items from you",
+      body: "Hi {{client_name}},\n\nWe added the documents we need for your return to your portal. Sign in to see the list and upload them.\n\n{{portal_link}}",
+    },
+    sign_ready: {
+      subject: "Your {{year}} return is ready to review and sign",
+      body: "Hi {{client_name}},\n\nYour {{year}} return is ready. Sign in to review it and sign Form 8879 so we can e-file.\n\n{{portal_link}}",
+    },
+    filing_accepted: {
+      subject: "Your {{year}} {{place}} return was accepted",
+      body: "Hi {{client_name}},\n\nGood news: your {{year}} {{place}} return was accepted. Your copy is in your portal.\n\n{{portal_link}}",
+    },
+    filing_rejected: {
+      subject: "Your {{year}} {{place}} return needs a correction",
+      body: "Hi {{client_name}},\n\nYour {{year}} {{place}} return was rejected, and we need something from you before we can send it again. Sign in to see what to fix.\n\n{{portal_link}}",
+    },
+    activity: {
+      subject: "{{client_name}} {{action}}",
+      body: "{{client_name}} {{action}}.\n\n{{link}}",
     },
     assigned: {
       subject: "You're assigned to {{entity}}",
@@ -100,6 +145,8 @@ const emailTokenLabels: Record<string, string> = {
   date: "Today's date",
   summary: "Summary",
   lines: "The list",
+  place: "Federal or state",
+  action: "What they did",
 };
 
 const emailTokenKeys: Record<string, string> = Object.fromEntries(Object.entries(emailTokenLabels).map(([key, label]) => [label, key]));

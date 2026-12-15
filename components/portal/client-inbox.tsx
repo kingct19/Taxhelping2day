@@ -1,5 +1,7 @@
 "use client";
 
+import { uploadAccept } from "@/lib/file-types";
+import { stageFormFiles } from "@/lib/upload-client";
 import { useEffect, useRef, useState } from "react";
 import { useSavedState } from "@/hooks/use-saved-state";
 import { useRouter } from "next/navigation";
@@ -65,7 +67,7 @@ function ClientComposer() {
     formData.set("body", value);
     for (const file of files) formData.append("files", file);
     try {
-      await postMessage(formData);
+      await postMessage(await stageFormFiles(formData));
       setValue("");
       setFiles([]);
       router.refresh();
@@ -173,7 +175,7 @@ function ClientComposer() {
         className="sr-only"
         aria-label="Attach files"
         multiple
-        accept="image/*,.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.txt,.zip"
+        accept={uploadAccept}
         onChange={(event) => {
           const picked = Array.from(event.target.files ?? []);
           setFiles((current) => [...current, ...picked].slice(0, 8));

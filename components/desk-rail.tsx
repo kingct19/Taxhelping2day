@@ -48,6 +48,7 @@ export function DeskRail({
   homeHref,
   search,
   account,
+  searchRecords = false,
   inset = false,
   labeled = false,
   className,
@@ -56,6 +57,7 @@ export function DeskRail({
   homeHref: string;
   search: DeskSearchItem[];
   account: DeskAccountInfo;
+  searchRecords?: boolean;
   inset?: boolean;
   labeled?: boolean;
   className?: string;
@@ -108,7 +110,7 @@ export function DeskRail({
           })}
         </nav>
         <div className={cn("flex gap-1", labeled ? "flex-row items-center px-1" : "flex-col items-center")}>
-          <DeskSearch items={search} />
+          <DeskSearch items={search} records={searchRecords} />
           <ThemeToggle />
           <span className={labeled ? "ml-auto" : undefined}>
             <DeskAccount account={account} />

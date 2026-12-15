@@ -3,25 +3,29 @@ import Image from "next/image";
 import Link from "next/link";
 import { SiteMobileNav } from "@/components/site-mobile-nav";
 import { buttonPrimary } from "@/components/site-ui";
-import { firm } from "@/lib/firm";
-import { services } from "@/lib/site-content";
+import { getServices, getSiteSettings } from "@/lib/cms";
 
 function SocialIcon({ children }: { children: ReactNode }) {
   return (
-    <svg viewBox="0 0 24 24" className="size-4 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      viewBox="0 0 24 24"
+      className="size-4 shrink-0"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {children}
     </svg>
   );
 }
 
-const links = [
-  { href: "/about", label: "About" },
-  { href: "/service-areas", label: "Service areas" },
-  { href: "/resources", label: "Resources" },
-  { href: "/contact", label: "Contact" },
-];
-
-export function SiteHeader() {
+export async function SiteHeader() {
+  const [services, { firm, header }] = await Promise.all([getServices(), getSiteSettings()]);
+  const menu = services.map(({ slug, title }) => ({ slug, title }));
+  const links = header.links.map(({ label, href }) => ({ label, href }));
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-white pt-[env(safe-area-inset-top)]">
       <div className="mx-auto flex max-w-6xl items-center gap-3 py-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:gap-6 sm:py-3 sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]">
@@ -31,51 +35,49 @@ export function SiteHeader() {
         </Link>
 
         <nav className="ml-auto hidden items-center gap-4 text-sm lg:flex xl:gap-6" aria-label="Primary">
-            <Link href="/" className="text-muted-foreground hover:text-foreground">
-            Home
-          </Link>
-          <Link href="/about" className="text-muted-foreground hover:text-foreground">
-            About
-          </Link>
-          <div className="group relative">
-            <Link href="/services" className="text-muted-foreground hover:text-foreground">
-              Services
-            </Link>
-            <div className="invisible absolute top-full left-0 z-20 w-64 pt-3 group-focus-within:visible group-hover:visible">
-              <div className="flex flex-col rounded-xl border border-border bg-white p-2 shadow-sm">
-                {services.map((service) => (
-                  <Link key={service.slug} href={`/services/${service.slug}`} className="rounded-lg px-3 py-2 hover:bg-secondary">
-                    {service.title}
-                  </Link>
-                ))}
+          {header.links.map((link) =>
+            link.href === "/services" ? (
+              <div key={link.id ?? link.href} className="group relative">
+                <Link href={link.href} className="text-muted-foreground hover:text-foreground">
+                  {link.label}
+                </Link>
+                <div className="invisible absolute top-full left-0 z-20 w-64 pt-3 group-focus-within:visible group-hover:visible">
+                  <div className="flex flex-col rounded-xl border border-border bg-white p-2 shadow-sm">
+                    {services.map((service) => (
+                      <Link key={service.slug} href={`/services/${service.slug}`} className="rounded-lg px-3 py-2 hover:bg-secondary">
+                        {service.title}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-          {links.slice(1).map((link) => (
-            <Link key={link.href} href={link.href} className="text-muted-foreground hover:text-foreground">
-              {link.label}
-            </Link>
-          ))}
+            ) : (
+              <Link key={link.id ?? link.href} href={link.href} className="text-muted-foreground hover:text-foreground">
+                <span>{link.label}</span>
+              </Link>
+            ),
+          )}
           <a href={firm.phoneHref} className="whitespace-nowrap text-foreground">
             {firm.phone}
           </a>
           <Link href="/sign-in" className={`${buttonPrimary} shrink-0`}>
-            Client portal
+            {header.portalLabel}
           </Link>
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-1 lg:hidden">
           <a href={firm.phoneHref} className="inline-flex h-11 items-center rounded-md px-2 text-sm font-medium">
-            Call
+            {header.callLabel}
           </a>
-          <SiteMobileNav />
+          <SiteMobileNav links={links} services={menu} phone={firm.phone} phoneHref={firm.phoneHref} portalLabel={header.portalLabel} />
         </div>
       </div>
     </header>
   );
 }
 
-export function SiteFooter() {
+export async function SiteFooter() {
+  const { firm, footer } = await getSiteSettings();
   return (
     <footer>
       <div className="border-t border-border bg-white">
@@ -86,16 +88,16 @@ export function SiteFooter() {
               <p className="font-serif text-2xl">{firm.name}</p>
             </div>
             <p className="text-sm leading-6 text-muted-foreground">
-              {firm.mailingAddress}
+              <span>{firm.mailingAddress}</span>
               <br />
-              {firm.city}, {firm.region} {firm.postalCode}
+              <span>{firm.city}</span>, <span>{firm.region}</span> <span>{firm.postalCode}</span>
             </p>
             <a href={firm.phoneHref} className="font-serif text-2xl break-words">
               {firm.phone}
             </a>
           </div>
           <div className="flex flex-col gap-2 text-sm">
-            <p className="text-xs font-medium tracking-[0.16em] text-muted-foreground uppercase">Contact</p>
+            <p className="text-xs font-medium tracking-[0.16em] text-muted-foreground uppercase">{footer.contactHeading}</p>
             <a href={`mailto:${firm.email}`} className="break-all">
               {firm.email}
             </a>
@@ -115,20 +117,17 @@ export function SiteFooter() {
             </a>
           </div>
           <div className="flex flex-col gap-2 text-sm">
-            <p className="text-xs font-medium tracking-[0.16em] text-muted-foreground uppercase">Firm</p>
-            <Link href="/about">About</Link>
-            <Link href="/services">Services</Link>
-            <Link href="/resources">Resources</Link>
-            <Link href="/contact">Contact</Link>
-            <Link href="/privacy">Privacy</Link>
-            <Link href="/terms">Terms</Link>
-            <Link href="/disclaimer">Disclaimer</Link>
-            <Link href="/photo-credits">Photo credits</Link>
+            <p className="text-xs font-medium tracking-[0.16em] text-muted-foreground uppercase">{footer.firmHeading}</p>
+            {footer.links.map((link) => (
+              <Link key={link.id ?? link.href} href={link.href}>
+                <span>{link.label}</span>
+              </Link>
+            ))}
           </div>
         </div>
       </div>
       <div className="border-t border-border bg-white px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-sm text-muted-foreground sm:px-6">
-        © {new Date().getFullYear()} {firm.legalName}
+        © {new Date().getFullYear()} <span>{firm.legalName}</span>
       </div>
     </footer>
   );

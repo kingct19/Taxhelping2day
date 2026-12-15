@@ -1,15 +1,17 @@
 export type Service = {
+  cmsId?: number;
   slug: string;
   image: string;
   imageAlt: string;
   title: string;
   summary: string;
   lede: string;
-  sections: { heading: string; paragraphs: string[] }[];
-  includes: { title: string; body: string }[];
+  sections: { id?: string | null; heading: string; paragraphs: string[] }[];
+  includes: { id?: string | null; title: string; body: string }[];
 };
 
 export type ServiceArea = {
+  cmsId?: number;
   slug: string;
   image: string;
   imageAlt: string;

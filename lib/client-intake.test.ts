@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dataFormReady, emptyClientIntake, intakeFromForm, publicIntake } from "@/lib/client-intake";
-import { defaultFeeSchedule, estimateCents, mergeQuoteLines, quoteLines, quoteTotal } from "@/lib/fee-schedule";
+import { defaultFeeSchedule, engagementRefundCents, estimateCents, mergeQuoteLines, parseFeeSchedule, quoteLines, quoteTotal } from "@/lib/fee-schedule";
 import type { Profile } from "@/lib/types";
 
 const profile = {
@@ -79,8 +79,25 @@ describe("price list estimate", () => {
       payrollForms: 11,
     });
     expect(lines.map((line) => line.key)).toEqual(["bookkeeping", "payroll", "planning"]);
-    expect(quoteTotal(lines)).toBe(rates.bookkeepingLow * 12 + rates.wageFilingMedium + rates.planning);
+    expect(quoteTotal(lines)).toBe(rates.bookkeepingBasic * 12 + rates.wageFilingMedium + rates.planning);
     expect(lines.some((line) => line.key === "tax_return")).toBe(false);
+  });
+
+  it("prices bookkeeping from the tier and leaves full service for staff", () => {
+    const rates = defaultFeeSchedule();
+    const input = { services: ["bookkeeping" as const], taxpayerType: "business" as const, intake: emptyClientIntake(), bookkeepingMonths: 3, payrollForms: 0 };
+    expect(rates.bookkeepingBasic).toBe(15000);
+    expect(rates.bookkeepingMid).toBe(30000);
+    expect(quoteTotal(quoteLines(rates, { ...input, bookkeepingTier: "mid" }))).toBe(90000);
+    expect(quoteLines(rates, { ...input, bookkeepingTier: "full" })[0]?.needsPrice).toBe(true);
+  });
+
+  it("keeps the cancellation charge from the engagement fee", () => {
+    const rates = defaultFeeSchedule();
+    expect(rates.engagementFee).toBe(15000);
+    expect(engagementRefundCents(rates, rates.engagementFee)).toBe(13500);
+    expect(engagementRefundCents(rates, 1000)).toBe(0);
+    expect(parseFeeSchedule({ engagementFee: 1000, cancellationCharge: 5000 }).cancellationCharge).toBe(1000);
   });
 
   it("leaves a nonprofit return and a large payroll count for staff to price", () => {
@@ -104,7 +121,7 @@ describe("price list estimate", () => {
       bookkeepingMonths: 12,
       payrollForms: 0,
     });
-    const raised = { ...calculated[0], source: "staff" as const, unitCents: rates.bookkeepingHigh, amountCents: rates.bookkeepingHigh * 12 };
+    const raised = { ...calculated[0], source: "staff" as const, unitCents: rates.bookkeepingMid, amountCents: rates.bookkeepingMid * 12 };
     const merged = mergeQuoteLines(calculated, [raised, {
       key: "lateFee",
       label: "Late fee",
@@ -114,7 +131,7 @@ describe("price list estimate", () => {
       source: "staff",
       needsPrice: false,
     }]);
-    expect(merged.find((line) => line.key === "bookkeeping")?.amountCents).toBe(rates.bookkeepingHigh * 12);
+    expect(merged.find((line) => line.key === "bookkeeping")?.amountCents).toBe(rates.bookkeepingMid * 12);
     expect(merged.find((line) => line.key === "lateFee")?.amountCents).toBe(rates.lateFee);
   });
 });

@@ -1,20 +1,26 @@
 import { DocumentManager } from "@/components/return-workspace/document-manager";
+import { DocumentSetEditor } from "@/components/return-workspace/document-set-editor";
 import { Button } from "@/components/ui/button";
 import { sendOrganizer } from "@/lib/actions";
 import type { DocumentEntry } from "@/lib/return-documents";
+import type { DocumentSetRow } from "@/lib/season";
 
 export function DocumentsTab({
   profileId,
   returnId,
+  revision,
   entries,
   fileId,
   showOrganizer,
+  documentSet,
 }: {
   profileId: string;
   returnId: string;
+  revision: number;
   entries: DocumentEntry[];
   fileId: string | null;
   showOrganizer: boolean;
+  documentSet: DocumentSetRow[];
 }) {
   return (
     <div className="grid gap-4">
@@ -25,6 +31,7 @@ export function DocumentsTab({
         </form>
       ) : null}
       <DocumentManager profileId={profileId} returnId={returnId} entries={entries} fileId={fileId} />
+      <DocumentSetEditor returnId={returnId} revision={revision} rows={documentSet} />
     </div>
   );
 }

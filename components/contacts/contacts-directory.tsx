@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { SearchIcon, XIcon } from "lucide-react";
 import { ContactRowActions } from "@/components/contacts/contact-row-actions";
+import { ImportClientsDialog } from "@/components/contacts/import-clients-dialog";
 import { NewContactDialog } from "@/components/contacts/new-contact-dialog";
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -89,7 +90,10 @@ function isContactFilterState(value: unknown): value is ContactFilterState {
   return typeof item.query === "string" && typeof item.state === "string" && typeof item.domain === "string";
 }
 
-export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescription }: { title: string; clients: ContactRow[]; typeLabels?: Record<string, string>; inviteDescription: string }) {
+const pageSize = 100;
+
+export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescription, canImport = false }: { title: string; clients: ContactRow[]; typeLabels?: Record<string, string>; inviteDescription: string; canImport?: boolean }) {
+  const [limit, setLimit] = useState(pageSize);
   const [saved, setSaved] = useSavedState("view:contacts-directory", { query: "", state: "any", domain: "any" }, isContactFilterState);
   const { query, state, domain } = saved;
   const setQuery = (next: string) => setSaved((current) => ({ ...current, query: next }));
@@ -133,6 +137,7 @@ export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescr
       }),
     [clients, domain, query, state, typeLabels],
   );
+  const shown = visible.slice(0, limit);
   const showLocation = places.options.length + (places.missing ? 1 : 0) > 1;
   const showDomain = domains.length > 1;
   const locationOptions = [
@@ -159,7 +164,8 @@ export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescr
           <h2 className="truncate text-base font-semibold">{title}</h2>
           <p className="text-xs text-muted-foreground" aria-live="polite">{countLabel}</p>
         </div>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {canImport ? <ImportClientsDialog /> : null}
           <NewContactDialog description={inviteDescription} />
         </div>
       </div>
@@ -196,7 +202,7 @@ export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescr
           ) : (
             <>
             <ul className="grid gap-3 lg:hidden">
-              {visible.map((client) => (
+              {shown.map((client) => (
                 <li key={client.id} className="grid gap-2 border-b pb-3 last:border-b-0">
                   <div className="flex items-start justify-between gap-3">
                     <Link href={`/contacts/${client.id}`} className="flex min-h-11 min-w-0 items-center gap-3">
@@ -234,7 +240,7 @@ export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescr
                   </tr>
                 </thead>
                 <tbody className="[&>tr:last-child>td]:border-b-0">
-                  {visible.map((client) => (
+                  {shown.map((client) => (
                     <tr key={client.id}>
                       <td className="border-b px-3 py-3 whitespace-nowrap">
                         <Link href={`/contacts/${client.id}`} className="flex items-center gap-3">
@@ -264,6 +270,12 @@ export function ContactsDirectory({ title, clients, typeLabels = {}, inviteDescr
                 </tbody>
               </table>
             </div>
+            {visible.length > shown.length ? (
+              <div className="flex items-center justify-between gap-3 pt-3 text-sm text-muted-foreground">
+                <span>Showing {shown.length} of {visible.length}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => setLimit((value) => value + pageSize)}>Show more</Button>
+              </div>
+            ) : null}
             </>
           )}
         </CardContent>

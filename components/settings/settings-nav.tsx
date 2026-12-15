@@ -10,6 +10,7 @@ import {
   ShieldIcon,
   PlugIcon,
   FolderIcon,
+  MailIcon,
   ReceiptIcon,
   TagIcon,
   UserCheckIcon,
@@ -38,6 +39,7 @@ const groups: { title: string; items: { href: string; label: string; icon: Lucid
       { href: "/settings/assignments", label: "Assignments", icon: UserCheckIcon },
       { href: "/settings/automations", label: "Automations", icon: WorkflowIcon },
       { href: "/settings/saved-replies", label: "Saved replies", icon: MessageSquareTextIcon },
+      { href: "/settings/email-templates", label: "Email templates", icon: MailIcon },
     ],
   },
   {
@@ -57,12 +59,13 @@ const groups: { title: string; items: { href: string; label: string; icon: Lucid
   },
 ];
 
-export function SettingsNav() {
+export function SettingsNav({ full }: { full: boolean }) {
   const pathname = usePathname();
+  const shown = full ? groups : groups.filter((group) => group.title === "Personal");
 
   return (
     <nav className="flex flex-col gap-5 overflow-y-auto p-3">
-      {groups.map((group) => (
+      {shown.map((group) => (
         <div key={group.title} className="flex flex-col gap-1">
           <p className="px-3 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{group.title}</p>
           {group.items.map((item) => {

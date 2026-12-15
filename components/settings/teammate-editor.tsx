@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { updateTeammate } from "@/lib/actions";
-import { rankLabel, staffRanks, staffStatuses, statusLabel, type StaffRank, type StaffStatus } from "@/lib/teammates";
+import { isStaffRank, rankLabel, staffRanks, staffStatuses, statusLabel, type StaffRank, type StaffStatus } from "@/lib/teammates";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -72,7 +72,7 @@ export function TeammateEditor({
             </div>
             <div className="flex flex-col gap-2">
               <Label>Role</Label>
-              <Select items={rankItems} value={staffRank} onValueChange={(value) => { if (value === "owner" || value === "staff") setStaffRank(value); }}>
+              <Select items={rankItems} value={staffRank} onValueChange={(value) => { if (typeof value === "string" && isStaffRank(value)) setStaffRank(value); }}>
                 <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -124,7 +124,7 @@ export function TeammateEditor({
 export function TeammateBadges({ staffRank, staffStatus }: { staffRank: StaffRank; staffStatus: StaffStatus }) {
   return (
     <>
-      <Badge variant={staffRank === "owner" ? "info" : "neutral"}>{rankLabel(staffRank)}</Badge>
+      <Badge variant={staffRank === "staff" ? "neutral" : "info"}>{rankLabel(staffRank)}</Badge>
       <Badge variant={staffStatus === "active" ? "success" : "destructive"}>{statusLabel(staffStatus)}</Badge>
     </>
   );

@@ -1,7 +1,7 @@
 import { defaultFeeSchedule, parseFeeSchedule, type FeeSchedule } from "@/lib/fee-schedule";
 import { defaultServiceCards, parseServiceCards, type ServiceCard } from "@/lib/service-cards";
-import { standardDocuments } from "@/lib/season";
-import { documentKinds, isTaxpayerType, taxFormFor, taxpayerTypeLabel, taxpayerTypes, type DocumentKind, type TaxpayerType } from "@/lib/types";
+import { builtInDocuments } from "@/lib/season";
+import { corporateFilingType, documentKinds, isTaxpayerType, taxFormFor, taxpayerTypeLabel, taxpayerTypes, type DocumentKind, type TaxpayerType } from "@/lib/types";
 
 export type CatalogDocument = {
   id: string;
@@ -29,25 +29,33 @@ export type FilingCatalog = {
 
 const idPattern = /^[a-z0-9-]{1,40}$/;
 
+function builtInType(id: string, label: string, form: string): CatalogType {
+  const documents = builtInDocuments(id);
+  return {
+    id,
+    label,
+    form,
+    retired: false,
+    feeCents: null,
+    documents: documents.map((document, index) => ({
+      id: `${id}-${index + 1}`,
+      title: document.title,
+      detail: document.detail,
+      kind: document.kind,
+      required: document.required,
+    })),
+    introduced: documents.map((document) => document.title),
+  };
+}
+
 export function defaultFilingCatalog(): FilingCatalog {
   return {
     rates: defaultFeeSchedule(),
     serviceCards: defaultServiceCards(),
-    types: taxpayerTypes.map((id) => ({
-      id,
-      label: taxpayerTypeLabel(id),
-      form: taxFormFor(id),
-      retired: false,
-      feeCents: null,
-      documents: standardDocuments(id).map((document, index) => ({
-        id: `${id}-${index + 1}`,
-        title: document.title,
-        detail: document.detail,
-        kind: document.kind,
-        required: document.required,
-      })),
-      introduced: standardDocuments(id).map((document) => document.title),
-    })),
+    types: [
+      ...taxpayerTypes.map((id) => builtInType(id, taxpayerTypeLabel(id), taxFormFor(id))),
+      builtInType(corporateFilingType, "Corporate tax", "1120/1120-S/1065"),
+    ],
   };
 }
 
@@ -138,7 +146,7 @@ export function parseFilingCatalog(value: unknown): FilingCatalog {
     return saved ? mergeTypeDocuments(saved, row) : row;
   });
   for (const row of rows) {
-    if (!isTaxpayerType(row.id) && !types.some((item) => item.id === row.id)) types.push(row);
+    if (!types.some((item) => item.id === row.id)) types.push(row);
   }
   const rates = parseFeeSchedule(value && typeof value === "object" ? (value as { rates?: unknown }).rates : undefined);
   const serviceCards = parseServiceCards(value && typeof value === "object" ? (value as { serviceCards?: unknown }).serviceCards : undefined);

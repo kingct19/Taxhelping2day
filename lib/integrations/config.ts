@@ -8,6 +8,9 @@ export type MondayConfig = {
 
 export type GoogleConfig = { rootFolderId: string; rootFolderName: string; backupFolderId: string };
 export type QuickBooksConfig = { realmId: string; itemId: string; itemName: string };
+export type StripeConfig = { accountId: string; livemode: boolean; daysUntilDue: number; webhookEndpointId: string };
+
+export const defaultDaysUntilDue = 14;
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -50,6 +53,17 @@ export function readQuickBooksConfig(value: unknown): QuickBooksConfig {
     realmId: typeof row.realmId === "string" ? row.realmId : "",
     itemId: typeof row.itemId === "string" ? row.itemId : "",
     itemName: typeof row.itemName === "string" ? row.itemName : "",
+  };
+}
+
+export function readStripeConfig(value: unknown): StripeConfig {
+  const row = record(value);
+  const days = typeof row.daysUntilDue === "number" && Number.isInteger(row.daysUntilDue) ? row.daysUntilDue : defaultDaysUntilDue;
+  return {
+    accountId: typeof row.accountId === "string" && row.accountId.startsWith("acct_") ? row.accountId : "",
+    livemode: row.livemode === true,
+    daysUntilDue: Math.min(Math.max(days, 0), 365),
+    webhookEndpointId: typeof row.webhookEndpointId === "string" && row.webhookEndpointId.startsWith("we_") ? row.webhookEndpointId : "",
   };
 }
 

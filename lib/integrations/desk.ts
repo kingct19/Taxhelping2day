@@ -1,20 +1,22 @@
-import { readGoogleConfig, readMondayConfig, readQuickBooksConfig } from "@/lib/integrations/config";
+import { readGoogleConfig, readMondayConfig, readQuickBooksConfig, readStripeConfig, defaultDaysUntilDue } from "@/lib/integrations/config";
 import { defaultEmailTemplates, type EmailTemplates } from "@/lib/email-templates";
 import { listResendDomains, parseFromHeader, readResendConfig, type ResendDomain } from "@/lib/integrations/resend";
 import { resendAccess } from "@/lib/integrations/resend-auth";
 import { listMondayBoards, listMondayColumns, type MondayBoard, type MondayColumn } from "@/lib/integrations/monday";
-import { appConfigured, providerLabel } from "@/lib/integrations/oauth";
+import { appConfigured, needsReconnect, providerLabel } from "@/lib/integrations/oauth";
 import { getIntegrations, type Provider } from "@/lib/integrations/repository";
 import { listServiceItems, quickBooksEnvironment, type QuickBooksItem } from "@/lib/integrations/quickbooks";
 import { mondayFields, type MondayField } from "@/lib/integrations/rules";
+import { stripeDashboardUrl } from "@/lib/integrations/stripe-connect";
 
 export type IntegrationDesk = {
   owner: boolean;
   notice: string | null;
-  google: { configured: boolean; connected: boolean; label: string; backupFolderId: string };
+  google: { configured: boolean; connected: boolean; needsReconnect: boolean; label: string; backupFolderId: string };
   monday: {
     configured: boolean;
     connected: boolean;
+    needsReconnect: boolean;
     label: string;
     boardId: string;
     boardName: string;
@@ -26,6 +28,7 @@ export type IntegrationDesk = {
   quickbooks: {
     configured: boolean;
     connected: boolean;
+    needsReconnect: boolean;
     label: string;
     environment: "sandbox" | "production";
     itemId: string;
@@ -33,9 +36,19 @@ export type IntegrationDesk = {
     items: QuickBooksItem[];
     error: string | null;
   };
+  stripe: {
+    configured: boolean;
+    connected: boolean;
+    label: string;
+    livemode: boolean;
+    webhookMissing: boolean;
+    daysUntilDue: number;
+    templateUrl: string | null;
+  };
   resend: {
     configured: boolean;
     connected: boolean;
+    needsReconnect: boolean;
     fromName: string;
     fromEmail: string;
     templates: EmailTemplates;
@@ -49,10 +62,11 @@ function blankDesk(owner: boolean, notice: string): IntegrationDesk {
   return {
     owner,
     notice,
-    google: { configured: appConfigured("google"), connected: false, label: "", backupFolderId: "" },
-    monday: { configured: appConfigured("monday"), connected: false, label: "", boardId: "", boardName: "", boards: [], columns: [], mapping: {}, error: null },
-    quickbooks: { configured: appConfigured("quickbooks"), connected: false, label: "", environment: quickBooksEnvironment(), itemId: "", itemName: "", items: [], error: null },
-    resend: { configured: appConfigured("resend"), connected: false, fromName: "", fromEmail: "", templates: defaultEmailTemplates(), published: false, domains: [] },
+    google: { configured: appConfigured("google"), connected: false, needsReconnect: false, label: "", backupFolderId: "" },
+    monday: { configured: appConfigured("monday"), connected: false, needsReconnect: false, label: "", boardId: "", boardName: "", boards: [], columns: [], mapping: {}, error: null },
+    quickbooks: { configured: appConfigured("quickbooks"), connected: false, needsReconnect: false, label: "", environment: quickBooksEnvironment(), itemId: "", itemName: "", items: [], error: null },
+    stripe: { configured: appConfigured("stripe"), connected: false, label: "", livemode: false, webhookMissing: false, daysUntilDue: defaultDaysUntilDue, templateUrl: null },
+    resend: { configured: appConfigured("resend"), connected: false, needsReconnect: false, fromName: "", fromEmail: "", templates: defaultEmailTemplates(), published: false, domains: [] },
     failures: [],
   };
 }
@@ -67,6 +81,8 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
   const google = connections.find((row) => row.provider === "google");
   const monday = connections.find((row) => row.provider === "monday");
   const books = connections.find((row) => row.provider === "quickbooks");
+  const stripe = connections.find((row) => row.provider === "stripe");
+  const stripeSettings = readStripeConfig(stripe?.config);
   const mondaySettings = readMondayConfig(monday?.config);
   const bookSettings = readQuickBooksConfig(books?.config);
   const googleSettings = readGoogleConfig(google?.config);
@@ -100,12 +116,14 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
     google: {
       configured: appConfigured("google"),
       connected: Boolean(google?.token || google?.refresh),
+      needsReconnect: needsReconnect(google ?? null),
       label: googleSettings.rootFolderName || google?.accountLabel || "",
       backupFolderId: googleSettings.backupFolderId,
     },
     monday: {
       configured: appConfigured("monday"),
       connected: Boolean(monday?.token || monday?.refresh),
+      needsReconnect: needsReconnect(monday ?? null),
       label: monday?.accountLabel || "",
       boardId: mondaySettings.boardId,
       boardName: mondaySettings.boardName,
@@ -120,6 +138,7 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
     quickbooks: {
       configured: appConfigured("quickbooks"),
       connected: Boolean(books?.token || books?.refresh),
+      needsReconnect: needsReconnect(books ?? null),
       label: books?.accountLabel || "",
       environment: quickBooksEnvironment(),
       itemId: bookSettings.itemId,
@@ -127,9 +146,19 @@ export async function loadIntegrationDesk(owner: boolean, error: string | null):
       items,
       error: booksError,
     },
+    stripe: {
+      configured: appConfigured("stripe"),
+      connected: Boolean(stripe && stripeSettings.accountId),
+      label: stripe?.accountLabel || "",
+      livemode: stripeSettings.livemode,
+      webhookMissing: Boolean(stripe && stripeSettings.accountId && !stripe.token && !process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+      daysUntilDue: stripeSettings.daysUntilDue,
+      templateUrl: stripe && stripeSettings.accountId ? stripeDashboardUrl(stripeSettings, "/settings/billing/invoice") : null,
+    },
     resend: {
       configured: appConfigured("resend"),
       connected: Boolean(resend?.token || resend?.refresh),
+      needsReconnect: needsReconnect(resend ?? null),
       fromName: resendSettings.fromName || environmentFrom.fromName,
       fromEmail: resendSettings.fromEmail || environmentFrom.fromEmail,
       templates: resendSettings.templates,
@@ -170,6 +199,10 @@ function noticeFor(error: string | null): string | null {
       return "QuickBooks did not connect. Check the Intuit app credentials and try again.";
     case "resend":
       return "Resend did not connect. Sign in again.";
+    case "stripe":
+      return "Stripe did not connect. Check the Stripe Connect settings and try again.";
+    case "invoicing":
+      return "Only one invoicing account can be connected at a time. Disconnect the other one first.";
     default:
       return "The connection could not be finished.";
   }

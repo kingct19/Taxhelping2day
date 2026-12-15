@@ -56,7 +56,7 @@ export function IntakeForms({ rows }: { rows: IntakeFormRow[] }) {
                 className="w-fit"
                 render={row.external ? <a href={row.href} target="_blank" rel="noreferrer" /> : <Link href={row.href} />}
               >
-                {row.external ? "Review and sign" : "Open"}
+                {row.external ? "Review and sign" : row.phase === "declined" ? "Message the firm" : "Open"}
               </Button>
             ) : null}
           </li>

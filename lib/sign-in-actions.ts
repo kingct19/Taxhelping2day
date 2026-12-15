@@ -1,12 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireProfile } from "@/lib/auth";
+import { requireOwnerOrAdmin } from "@/lib/auth";
 import { parseSignInMethods, signInMethodsError, type SignInMethods } from "@/lib/sign-in-methods";
 import { getStore } from "@/lib/store";
 
 export async function saveSignInMethodsAction(input: SignInMethods): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const methods = parseSignInMethods(input);
   if (!methods) return { error: "Could not read those sign-in methods." };
   const error = signInMethodsError(methods);

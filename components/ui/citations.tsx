@@ -2,7 +2,7 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
 import { animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import { createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { ArrowUpRight, ChevronDown } from "@/lib/icons";
 import { spring } from "@/lib/motion";
 

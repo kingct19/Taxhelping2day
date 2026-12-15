@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 
 export function AddPracticeDocuments({ missing }: { missing: number }) {
   const [state, action, pending] = useActionState(
-    async (_state: { error: string | null }) => publishPracticeDocuments(),
+    async (): Promise<{ error: string | null }> => publishPracticeDocuments(),
     { error: null },
   );
   if (missing === 0) return null;

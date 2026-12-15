@@ -9,6 +9,7 @@ import { readinessTone } from "@/lib/status-tone";
 import type { ServiceChoices } from "@/lib/return-desk";
 import type { FirmTag } from "@/lib/automations";
 import type { Invoice, LeadSource, ServiceLine } from "@/lib/types";
+import type { BillingDesk } from "@/lib/integrations/invoicing-provider";
 
 type Person = { id: string; name: string };
 type FormAction = (data: FormData) => Promise<void>;
@@ -64,9 +65,9 @@ export function ReturnHeader({
   services,
   serviceChoices,
   invoice,
-  quickBooks = false,
-  quickBooksHref = null,
+  billing = null,
   canSendInvoice = false,
+  billingLocked = false,
   appliedTags,
   tagCatalog,
 }: {
@@ -97,9 +98,9 @@ export function ReturnHeader({
   services: ServiceLine[];
   serviceChoices: ServiceChoices;
   invoice: Invoice | null;
-  quickBooks?: boolean;
-  quickBooksHref?: string | null;
+  billing?: BillingDesk | null;
   canSendInvoice?: boolean;
+  billingLocked?: boolean;
   appliedTags: FirmTag[];
   tagCatalog: FirmTag[];
 }) {
@@ -155,9 +156,9 @@ export function ReturnHeader({
           services={services}
           serviceChoices={serviceChoices}
           invoice={invoice}
-          quickBooks={quickBooks}
-          quickBooksHref={quickBooksHref}
+          billing={billing}
           canSendInvoice={canSendInvoice}
+          billingLocked={billingLocked}
         />
       </div>
       </div>

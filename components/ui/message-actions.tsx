@@ -14,7 +14,7 @@ import {
 } from "motion/react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useCopy } from "@/components/ui/copy-button";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { Check, Copy, MoreH, Refresh, Share, X } from "@/lib/icons";
 import { ease, spring } from "@/lib/motion";
 import { useControllableState } from "@/lib/use-controllable-state";

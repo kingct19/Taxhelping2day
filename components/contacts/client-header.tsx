@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,8 @@ export function ClientHeader({
   stage,
   deskHref,
   conversationHref,
+  actions = null,
+  archived = false,
 }: {
   name: string;
   email: string;
@@ -37,6 +40,8 @@ export function ClientHeader({
   stage: Stage | null;
   deskHref: string;
   conversationHref: string;
+  actions?: ReactNode;
+  archived?: boolean;
 }) {
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -68,6 +73,7 @@ export function ClientHeader({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {archived ? <Badge variant="neutral">Archived</Badge> : null}
         {stage ? <Badge variant={stageTone(stage)}>{stages[stage]}</Badge> : <Badge variant="neutral">No open return</Badge>}
         <Button nativeButton={false} variant="outline" size="sm" render={<Link href={deskHref} />}>
           Open this client on the desk
@@ -75,6 +81,7 @@ export function ClientHeader({
         <Button nativeButton={false} variant="outline" size="sm" render={<Link href={conversationHref} />}>
           Open conversation
         </Button>
+        {actions}
       </div>
     </header>
   );

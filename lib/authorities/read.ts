@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { extractTextItems } from "unpdf";
 import type { AuthorityRef } from "@/lib/authorities/catalog";
 import type { AuthorityDocument } from "@/lib/authorities/document";
 import { isStateDocument } from "@/lib/authorities/state-hosts";
+import { fileTransferTimeoutMs, providerFetch } from "@/lib/provider-fetch";
 
 const dawson = "https://public-api-green.dawson.ustaxcourt.gov/public-api";
 const regulationDate = "2026-11-12";
@@ -47,14 +49,24 @@ function usDate(date: Date) {
   return `${month}/${day}/${date.getUTCFullYear()}`;
 }
 
+const cacheRoot = process.env.VERCEL ? path.join(os.tmpdir(), "authority-cache") : path.join(process.cwd(), "data", "authority-cache");
+
+function libraryFetch(input: string, init: RequestInit = {}) {
+  return providerFetch(input, init, fileTransferTimeoutMs);
+}
+
 async function remember(key: string, load: () => Promise<AuthorityDocument>) {
-  const file = path.join(process.cwd(), "data", "authority-cache", `${createHash("sha256").update(key).digest("hex")}.json`);
+  const file = path.join(cacheRoot, `${createHash("sha256").update(key).digest("hex")}.json`);
   try {
     return JSON.parse(await readFile(file, "utf8")) as AuthorityDocument;
   } catch {
     const document = await load();
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(document));
+    try {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(document));
+    } catch (error) {
+      console.error("Library cache write failed", error);
+    }
     return document;
   }
 }
@@ -84,7 +96,7 @@ function regulationParagraphs(xml: string) {
 }
 
 async function readCode(href: string) {
-  const response = await fetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
+  const response = await libraryFetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
   if (!response.ok) throw new Error("The Code section could not be read from the House of Representatives.");
   const paragraphs = codeParagraphs(await response.text());
   if (paragraphs.length === 0) throw new Error("The Code section came back without text.");
@@ -100,7 +112,7 @@ async function readCode(href: string) {
 
 async function readRegulation(href: string, part: string, section: string) {
   const url = `https://www.ecfr.gov/api/versioner/v1/full/${regulationDate}/title-26.xml?part=${part}&section=${encodeURIComponent(section)}`;
-  const response = await fetch(url, { headers: { Accept: "application/xml", "User-Agent": "TaxHelping2day library" } });
+  const response = await libraryFetch(url, { headers: { Accept: "application/xml", "User-Agent": "TaxHelping2day library" } });
   if (!response.ok) throw new Error("The regulation could not be read from the eCFR.");
   const paragraphs = regulationParagraphs(await response.text());
   if (paragraphs.length === 0) throw new Error("The regulation came back without text.");
@@ -116,7 +128,7 @@ async function readRegulation(href: string, part: string, section: string) {
 
 async function readCourtRule(href: string) {
   return remember(`rule-v1:${href}`, async () => {
-    const file = await fetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
+    const file = await libraryFetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
     if (!file.ok) throw new Error("The Tax Court rule could not be copied in.");
     const extracted = await extractTextItems(new Uint8Array(await file.arrayBuffer()));
     const paragraphs = paragraphsFromPdf(extracted.items);
@@ -148,7 +160,7 @@ function pageParagraphs(html: string) {
 }
 
 async function readPdf(href: string, sourceLabel: string, sourceHref: string, empty: string) {
-  const file = await fetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
+  const file = await libraryFetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
   if (!file.ok) throw new Error(empty);
   const extracted = await extractTextItems(new Uint8Array(await file.arrayBuffer()));
   const paragraphs = paragraphsFromPdf(extracted.items);
@@ -159,7 +171,7 @@ async function readPdf(href: string, sourceLabel: string, sourceHref: string, em
 
 async function readIrsPage(href: string) {
   return remember(`irs-page-v1:${href}`, async () => {
-    const response = await fetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
+    const response = await libraryFetch(href, { headers: { "User-Agent": "TaxHelping2day library" } });
     if (!response.ok) throw new Error("The IRS page could not be copied in.");
     const paragraphs = pageParagraphs(await response.text());
     if (paragraphs.length === 0) throw new Error("The IRS page came back without text.");
@@ -212,7 +224,7 @@ async function pdfDocument(bytes: ArrayBuffer, sourceLabel: string, sourceHref: 
 
 async function readStateDocument(href: string) {
   return remember(`state-v1:${href}`, async () => {
-    const response = await fetch(href, { headers: { "User-Agent": stateAgent, Accept: "text/html,application/pdf" } });
+    const response = await libraryFetch(href, { headers: { "User-Agent": stateAgent, Accept: "text/html,application/pdf" } });
     if (!response.ok) throw new Error("The official decision could not be copied in.");
     const finalHref = response.url || href;
     if (new URL(finalHref).host !== new URL(href).host) throw new Error("That source is not one this library copies in.");
@@ -224,7 +236,7 @@ async function readStateDocument(href: string) {
     const html = await response.text();
     const fileHref = sameHostFile(href, html);
     if (fileHref) {
-      const file = await fetch(fileHref, { headers: { "User-Agent": stateAgent, Accept: "application/pdf" } });
+      const file = await libraryFetch(fileHref, { headers: { "User-Agent": stateAgent, Accept: "application/pdf" } });
       if (!file.ok) throw new Error("The official decision could not be copied in.");
       return pdfDocument(await file.arrayBuffer(), host, href);
     }
@@ -305,7 +317,7 @@ async function searchDawson(path: "opinion-search" | "order-search", keyword: st
   });
   if (opinionTypes) params.set("opinionTypes", opinionTypes);
   if (term) params.set("keyword", term);
-  const response = await fetch(`${dawson}/${path}?${params}`, { headers: { Accept: "application/json" } });
+  const response = await libraryFetch(`${dawson}/${path}?${params}`, { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error("The Tax Court list could not be read.");
   const payload = (await response.json()) as { results?: OpinionRow[] };
   return payload.results ?? [];
@@ -378,7 +390,7 @@ export async function searchFederalOpinions(keyword: string): Promise<AuthorityR
   const query = term
     ? `collection:USCOURTS ("Internal Revenue" OR "26 U.S.C." OR "I.R.C.") ${term}`
     : 'collection:USCOURTS ("Internal Revenue" OR "26 U.S.C." OR "I.R.C.")';
-  const response = await fetch("https://api.govinfo.gov/search", {
+  const response = await libraryFetch("https://api.govinfo.gov/search", {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -466,7 +478,7 @@ export async function readTaxCourtOpinion(href: string) {
   const docket = match[1];
   const entry = match[2];
   return remember(`opinion-v2:${href}`, async () => {
-    const located = await fetch(`${dawson}/${encodeURIComponent(docket)}/${entry}/public-document-download-url`, {
+    const located = await libraryFetch(`${dawson}/${encodeURIComponent(docket)}/${entry}/public-document-download-url`, {
       headers: { Accept: "application/json" },
     });
     if (!located.ok) throw new Error("The Tax Court did not return this opinion.");
@@ -477,7 +489,7 @@ export async function readTaxCourtOpinion(href: string) {
     if (host !== "s3.us-east-1.amazonaws.com" && !host.endsWith("dawson.ustaxcourt.gov")) {
       throw new Error("The opinion file was not on the court’s site.");
     }
-    const file = await fetch(fileUrl);
+    const file = await libraryFetch(fileUrl);
     if (!file.ok) throw new Error("The opinion file could not be copied in.");
     const extracted = await extractTextItems(new Uint8Array(await file.arrayBuffer()));
     const paragraphs = paragraphsFromPdf(extracted.items);
@@ -499,7 +511,7 @@ export async function readFederalOpinion(href: string) {
   const granuleId = match[2];
   return remember(`federal-v1:${href}`, async () => {
     const key = process.env.GOVINFO_API_KEY || "DEMO_KEY";
-    const file = await fetch(`https://api.govinfo.gov/packages/${packageId}/granules/${granuleId}/pdf?api_key=${encodeURIComponent(key)}`, {
+    const file = await libraryFetch(`https://api.govinfo.gov/packages/${packageId}/granules/${granuleId}/pdf?api_key=${encodeURIComponent(key)}`, {
       headers: { "User-Agent": "TaxHelping2day library" },
     });
     if (!file.ok) throw new Error("The federal opinion could not be copied in from GovInfo.");

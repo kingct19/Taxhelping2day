@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition, type FormEvent } from "react";
 import { useSavedState } from "@/hooks/use-saved-state";
 import { useRouter } from "next/navigation";
+import { ConfirmButton } from "@/components/confirm-button";
 import { deleteTagAction, saveTagAction } from "@/lib/automation-actions";
 import type { FirmTag } from "@/lib/automations";
 import { Button } from "@/components/ui/button";
@@ -36,9 +37,9 @@ export function TagManager({ tags }: { tags: FirmTag[] }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" className="max-w-sm" />
+        <Input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search tags" placeholder="Search" className="max-w-sm" />
         <form className="ml-auto flex gap-2" onSubmit={add}>
-          <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Tag name" className="w-48" />
+          <Input value={name} onChange={(event) => setName(event.target.value)} aria-label="New tag name" placeholder="Tag name" className="w-48" />
           <Button type="submit" disabled={pending}>Add tag</Button>
         </form>
       </div>
@@ -73,21 +74,21 @@ function TagRow({ tag, onError }: { tag: FirmTag; onError: (error: string | null
     >
       <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={`Rename ${tag.name}`} />
       <Button type="submit" size="sm" variant="outline" disabled={pending || name.trim() === tag.name}>Rename</Button>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        disabled={pending}
-        onClick={() => {
-          startTransition(async () => {
-            const result = await deleteTagAction(tag.id);
-            onError(result.error);
-            if (!result.error) router.refresh();
-          });
+      <ConfirmButton
+        trigger={<Button type="button" size="sm" variant="ghost" disabled={pending} />}
+        title={`Delete the ${tag.name} tag?`}
+        description="The tag comes off every return that has it. This cannot be undone."
+        confirmLabel="Delete tag"
+        pendingLabel="Deleting…"
+        cancelLabel="Keep it"
+        onConfirm={async () => {
+          const result = await deleteTagAction(tag.id);
+          if (result.error) return result.error;
+          router.refresh();
         }}
       >
         Delete
-      </Button>
+      </ConfirmButton>
     </form>
   );
 }

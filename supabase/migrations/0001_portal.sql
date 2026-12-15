@@ -84,15 +84,19 @@ as $$
   );
 $$;
 
+drop policy if exists "own profile" on public.profiles;
 create policy "own profile" on public.profiles
   for select using (auth.uid() = id or public.is_staff());
 
+drop policy if exists "own documents" on public.documents;
 create policy "own documents" on public.documents
   for select using (auth.uid() = profile_id or public.is_staff());
 
+drop policy if exists "own signatures" on public.signatures;
 create policy "own signatures" on public.signatures
   for select using (auth.uid() = profile_id or public.is_staff());
 
+drop policy if exists "own messages" on public.messages;
 create policy "own messages" on public.messages
   for select using (auth.uid() = profile_id or public.is_staff());
 

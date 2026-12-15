@@ -306,8 +306,8 @@ describe("clientActions", () => {
       "/portal/documents?return=return-1#finished-return",
       "/portal/messages",
       "/portal#invoice",
-      "/portal/documents",
-      "/portal/documents",
+      "/portal/poa#poa",
+      "/portal/signatures#bank",
     ]);
     expect(actions[0]?.title).toBe("2024 Individual · W-2s");
     expect(actions[1]?.title).toBe("2024 Individual · Sign Form 8879");

@@ -1,5 +1,6 @@
 import { EngagementLetterForm } from "@/components/contacts/engagement-letter-form";
 import { IdentityForm } from "@/components/identity-form";
+import { LockedSection } from "@/components/locked-section";
 import { Badge } from "@/components/ui/badge";
 import { signerLabel } from "@/lib/next-action";
 import { shortDate } from "@/lib/return-progress";
@@ -62,12 +63,14 @@ export async function ClientSignatures({
   identity,
   returns,
   authorizations,
+  identityLocked = false,
 }: {
   profileId: string;
   signatures: SignatureRecord[];
   identity: IdentityNote | null;
   returns: TeamReturn[];
   authorizations: EfileAuthorization[];
+  identityLocked?: boolean;
 }) {
   const engagement = signatures.find((item) => item.kind === "engagement") ?? null;
   const poa = signatures.find((item) => item.kind === "poa") ?? null;
@@ -115,16 +118,20 @@ export async function ClientSignatures({
             signedAt={item.signedAt}
           />
         ))}
-        <p className="text-sm text-muted-foreground">
-          {identity?.attested
-            ? `Identity checked${identity.attestedAt ? ` on ${shortDate(identity.attestedAt)}` : ""}.`
-            : "Identity is still open."}
-        </p>
-        <IdentityForm
-          key={`${profileId}-${identity?.attested ?? false}-${identity?.note ?? ""}`}
-          clientId={profileId}
-          identity={identity}
-        />
+        {identityLocked ? <LockedSection area="identity" /> : (
+          <>
+            <p className="text-sm text-muted-foreground">
+              {identity?.attested
+                ? `Identity checked${identity.attestedAt ? ` on ${shortDate(identity.attestedAt)}` : ""}.`
+                : "Identity is still open."}
+            </p>
+            <IdentityForm
+              key={`${profileId}-${identity?.attested ?? false}-${identity?.note ?? ""}`}
+              clientId={profileId}
+              identity={identity}
+            />
+          </>
+        )}
       </section>
       <section className="grid content-start gap-2 rounded-lg border p-3">
         <h2 className="text-sm font-medium">E-file authorizations</h2>

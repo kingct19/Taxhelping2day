@@ -159,7 +159,7 @@ class LocalQuery implements PromiseLike<{ data: unknown; error: { code?: string;
       }
       if (this.mode === "update" && this.payload) {
         for (const row of found) Object.assign(row, this.payload);
-        return { data: null, error: null };
+        return { data: found.map((row) => project(row, this.columns)), error: null };
       }
       if (this.columns.includes("tax_returns")) {
         const withOwners = [];

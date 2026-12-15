@@ -1,12 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { saveServiceEngagement } from "@/lib/actions";
+import { useActionState, useRef, useState } from "react";
+import { saveServiceEngagementForm } from "@/lib/actions";
 import { ServiceOfferCard } from "@/components/portal/service-offer-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { bookkeepingTierLabel, bookkeepingTiers, type BookkeepingTier } from "@/lib/fee-schedule";
+import { estimatesRecommended } from "@/lib/letter-services";
 import type { PresentedServiceCard, ServiceCardId } from "@/lib/service-cards";
-import { serviceLines, type ServiceLine } from "@/lib/types";
+import { serviceLines, type FormResult, type ServiceLine } from "@/lib/types";
 
 type Audience = "person" | "business" | "organization";
 
@@ -49,7 +51,7 @@ export function ServiceEngagementForm({
   entity: string;
   who: Audience;
   services: ServiceLine[];
-  choices: { bookkeepingMonths: number; payrollForms: number; auditRequested: boolean };
+  choices: { bookkeepingMonths: number; bookkeepingTier: BookkeepingTier; payrollForms: number; auditRequested: boolean };
   cards: PresentedServiceCard[];
   filingTypes: FilingType[];
   lockIdentity?: boolean;
@@ -62,10 +64,14 @@ export function ServiceEngagementForm({
   const [chosenYear, setChosenYear] = useState(year);
   const [step, setStep] = useState(0);
   const [notice, setNotice] = useState("");
+  const [saved, saveAction, saving] = useActionState(async (_state: FormResult, data: FormData) => saveServiceEngagementForm(data), { error: null });
   const formRef = useRef<HTMLFormElement>(null);
   const visibleTypes = typesFor(audience, filingTypes);
   const filingValue = visibleTypes.some((type) => type.id === filingType) ? filingType : visibleTypes[0]?.id ?? "";
   const taxReturn = picked.includes("tax_return");
+  const selectedType = visibleTypes.find((type) => type.id === filingValue);
+  const recommendEstimates = estimatesRecommended(picked, selectedType && returnAudience(selectedType) === "business" ? "business" : filingValue);
+  const estimatesTitle = cards.find((card) => card.id === "estimates")?.title ?? "Quarterly estimated tax payments";
   const bookkeeping = picked.includes("bookkeeping");
   const payroll = picked.includes("payroll");
   const confirmsInfo = !lockIdentity;
@@ -117,7 +123,7 @@ export function ServiceEngagementForm({
   }
 
   return (
-    <form ref={formRef} action={saveServiceEngagement} className="grid gap-4 text-sm">
+    <form ref={formRef} action={saveAction} className="grid gap-4 text-sm">
       {profileId ? <input type="hidden" name="profileId" value={profileId} /> : null}
       {returnId ? <input type="hidden" name="returnId" value={returnId} /> : null}
       {picked.map((line) => <input key={line} type="hidden" name="services" value={line} />)}
@@ -128,7 +134,7 @@ export function ServiceEngagementForm({
           <li className={onServices ? "text-muted-foreground" : "font-medium"}>2. Confirm your information</li>
         </ol>
       ) : null}
-      {notice ? <p role="alert" className="text-sm text-destructive">{notice}</p> : null}
+      {notice || saved.error ? <p role="alert" className="text-sm text-destructive">{notice || saved.error}</p> : null}
       <div data-step="services" hidden={!onServices} className={onServices ? "grid gap-4" : undefined}>
         <div className="grid gap-4 sm:grid-cols-2">
           {cards.map((card) => (
@@ -171,6 +177,20 @@ export function ServiceEngagementForm({
             Return type
             <select name="filingType" value={filingValue} onChange={(event) => setFilingType(event.target.value)} required className="h-9 rounded-lg border border-input bg-white px-2">
               {visibleTypes.map((type) => <option key={type.id} value={type.id}>{type.label} · Form {type.form}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {recommendEstimates ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-3">
+            <p>Business returns usually need {estimatesTitle.toLowerCase()} so the next tax bill does not arrive all at once. We recommend adding it.</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => toggle("estimates", true)}>Add {estimatesTitle.toLowerCase()}</Button>
+          </div>
+        ) : null}
+        {bookkeeping ? (
+          <label className="grid gap-1">
+            Bookkeeping level
+            <select name="bookkeepingTier" defaultValue={choices.bookkeepingTier} className="h-9 rounded-lg border border-input bg-white px-2">
+              {bookkeepingTiers.map((tier) => <option key={tier} value={tier}>{bookkeepingTierLabel(tier)}</option>)}
             </select>
           </label>
         ) : null}
@@ -226,7 +246,7 @@ export function ServiceEngagementForm({
         {onServices && confirmsInfo ? (
           <Button type="button" onClick={() => { if (formRef.current) continueToInfo(formRef.current); }}>Continue</Button>
         ) : (
-          <Button type="submit">{returnId ? "Save services" : "Open this service"}</Button>
+          <Button type="submit" disabled={saving}>{saving ? "Saving…" : returnId ? "Save services" : "Open this service"}</Button>
         )}
       </div>
     </form>

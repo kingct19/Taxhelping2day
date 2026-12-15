@@ -7,14 +7,17 @@ import { ConversationList } from "@/components/inbox/conversation-list";
 import { ConversationView } from "@/components/inbox/conversation-view";
 import { DetailsPanel } from "@/components/inbox/details-panel";
 import { InboxSidebar } from "@/components/inbox/inbox-sidebar";
-import { inboxReducer, initialInboxState, latestForProfile, type InboxDeskData } from "@/components/inbox/inbox-state";
+import { inboxReducer, initialInboxState, latestForProfile, messageCountOf, type InboxDeskData } from "@/components/inbox/inbox-state";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { markConversationRead, updateConversation } from "@/lib/actions";
+import { loadInboxThread } from "@/lib/inbox-actions";
 import { compareConversations, filterLabel, inboxFolderIds, inboxViewIds, matchesInboxFilter, matchesSearch, sortOptions, type InboxFilter, type SortOption } from "@/lib/inbox-view";
 import { isTeamInbox, type ConversationPatch } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+const inboxPollMs = 30_000;
 
 type InboxChrome = {
   filter: InboxFilter;
@@ -42,17 +45,18 @@ export function InboxView({ data }: { data: InboxDeskData }) {
   const [state, dispatch] = useReducer(inboxReducer, data, initialInboxState);
   const [sidebarSheet, setSidebarSheet] = useState(false);
   const [detailsSheet, setDetailsSheet] = useState(false);
-  const [chromeReady, setChromeReady] = useState(false);
   const sidebarIsColumn = useMediaQuery("(min-width: 1024px)");
   const detailsIsColumn = useMediaQuery("(min-width: 1280px)");
   const dataRef = useRef(data);
-  dataRef.current = data;
+  useEffect(() => {
+    dataRef.current = data;
+  });
   const stamp = data.conversations
     .map((conversation) =>
       [
         conversation.id,
         conversation.updatedAt,
-        conversation.messages.length,
+        messageCountOf(conversation),
         conversation.unreadCount,
         conversation.status,
         conversation.priority,
@@ -65,6 +69,7 @@ export function InboxView({ data }: { data: InboxDeskData }) {
     )
     .join("|");
   const appliedProfile = useRef<string | null | undefined>(undefined);
+  const chromeReady = useRef(false);
 
   useEffect(() => {
     const saved = readSaved("view:inbox", isInboxChrome);
@@ -75,11 +80,11 @@ export function InboxView({ data }: { data: InboxDeskData }) {
       dispatch({ type: "sidebar", open: saved.sidebarOpen });
       dispatch({ type: "details", open: saved.detailsOpen });
     }
-    setChromeReady(true);
+    chromeReady.current = true;
   }, []);
 
   useEffect(() => {
-    if (!chromeReady) return;
+    if (!chromeReady.current) return;
     writeSaved("view:inbox", {
       filter: state.filter,
       sort: state.sort,
@@ -87,11 +92,25 @@ export function InboxView({ data }: { data: InboxDeskData }) {
       sidebarOpen: state.sidebarOpen,
       detailsOpen: state.detailsOpen,
     });
-  }, [chromeReady, state.detailsOpen, state.filter, state.search, state.sidebarOpen, state.sort]);
+  }, [state.detailsOpen, state.filter, state.search, state.sidebarOpen, state.sort]);
 
   useEffect(() => {
     dispatch({ type: "sync", conversations: dataRef.current.conversations });
   }, [stamp]);
+
+  useEffect(() => {
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible") router.refresh();
+    }, inboxPollMs);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") router.refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [router]);
 
   useEffect(() => {
     if (appliedProfile.current === data.selectedProfileId) return;
@@ -106,6 +125,18 @@ export function InboxView({ data }: { data: InboxDeskData }) {
   }, [state.selectedId]);
 
   const selected = state.conversations.find((conversation) => conversation.id === state.selectedId) ?? null;
+  const selectedPending = selected?.loaded === false ? selected.id : null;
+
+  useEffect(() => {
+    if (!selectedPending) return;
+    let current = true;
+    void loadInboxThread(selectedPending).then((thread) => {
+      if (current && thread) dispatch({ type: "thread", id: selectedPending, messages: thread.messages, files: thread.files });
+    });
+    return () => {
+      current = false;
+    };
+  }, [selectedPending]);
   const visible = state.conversations
     .filter((conversation) =>
       matchesInboxFilter(conversation, state.filter, data.currentUserId) &&
@@ -188,6 +219,7 @@ export function InboxView({ data }: { data: InboxDeskData }) {
             conversation={selected}
             currentUserId={data.currentUserId}
             teammates={data.teammates}
+            savedReplies={data.savedReplies}
             taskHref={taskHref}
             onBack={() => dispatch({ type: "select", id: null })}
             onToggleDetails={toggleDetails}

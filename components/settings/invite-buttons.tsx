@@ -3,7 +3,9 @@
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { inviteClient, inviteTeammate } from "@/lib/actions";
-import { rankLabel, staffRanks, type StaffRank } from "@/lib/teammates";
+import { isStaffRank, rankLabel, staffRanks, type StaffRank } from "@/lib/teammates";
+import type { FormResult } from "@/lib/types";
+import { SubmitButton } from "@/components/action-form";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -21,7 +23,7 @@ function InviteDialog({
   label: string;
   title: string;
   description: string;
-  action: (formData: FormData) => Promise<{ error?: string } | void>;
+  action: (formData: FormData) => Promise<FormResult>;
   variant?: "default" | "outline";
   rank?: boolean;
 }) {
@@ -55,7 +57,7 @@ function InviteDialog({
           className="flex flex-col gap-4"
           action={async (formData) => {
             const result = await action(formData);
-            if (result?.error) {
+            if (result.error) {
               setError(result.error);
               return;
             }
@@ -75,7 +77,7 @@ function InviteDialog({
             <div className="flex flex-col gap-2">
               <Label htmlFor={`${field}-role`}>Role</Label>
               <input type="hidden" name="staffRank" value={staffRank} />
-              <Select items={rankItems} value={staffRank} onValueChange={(value) => { if (value === "owner" || value === "staff") setStaffRank(value); }}>
+              <Select items={rankItems} value={staffRank} onValueChange={(value) => { if (typeof value === "string" && isStaffRank(value)) setStaffRank(value); }}>
                 <SelectTrigger id={`${field}-role`} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -92,7 +94,7 @@ function InviteDialog({
           {error ? <p className="text-xs text-destructive">{error}</p> : null}
           <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-            <Button type="submit">Send invite</Button>
+            <SubmitButton pendingLabel="Sending…">Send invite</SubmitButton>
           </DialogFooter>
         </form>
       </DialogContent>

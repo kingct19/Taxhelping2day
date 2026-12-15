@@ -126,9 +126,9 @@ export function SignaturePad({ allowType = false, defaultName = "" }: { allowTyp
       <div className="flex items-center justify-between gap-3">
         <FieldLabel>Signature</FieldLabel>
         {allowType ? (
-          <div className="flex gap-1">
-            <Button type="button" size="sm" variant={mode === "draw" ? "secondary" : "outline"} onClick={() => chooseMode("draw")}>Draw</Button>
-            <Button type="button" size="sm" variant={mode === "type" ? "secondary" : "outline"} onClick={() => chooseMode("type")}>Type</Button>
+          <div className="flex gap-1" role="group" aria-label="How to sign">
+            <Button type="button" size="sm" aria-pressed={mode === "draw"} variant={mode === "draw" ? "secondary" : "outline"} onClick={() => chooseMode("draw")}>Draw</Button>
+            <Button type="button" size="sm" aria-pressed={mode === "type"} variant={mode === "type" ? "secondary" : "outline"} onClick={() => chooseMode("type")}>Type</Button>
           </div>
         ) : null}
       </div>
@@ -146,6 +146,8 @@ export function SignaturePad({ allowType = false, defaultName = "" }: { allowTyp
           ref={canvasRef}
           width={640}
           height={180}
+          role="img"
+          aria-label={allowType ? "Signature drawing area. To sign with the keyboard, choose Type." : "Signature drawing area"}
           className="h-36 w-full touch-none rounded-lg border bg-card"
           onPointerDown={start}
           onPointerMove={move}

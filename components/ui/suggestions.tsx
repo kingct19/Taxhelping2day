@@ -1,7 +1,7 @@
 "use client";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion, type Variants } from "motion/react";
 import { Children, createContext, isValidElement, useContext, useEffect, useId, useRef, useState } from "react";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { ArrowRight } from "@/lib/icons";
 import { ease, spring, stagger } from "@/lib/motion";
 

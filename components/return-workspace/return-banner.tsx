@@ -28,6 +28,7 @@ export function ReturnBanner({
   advanceLabel,
   advanceNeedsNote,
   openYearAction,
+  reopenAction,
 }: {
   stage: Stage;
   blocker: string | null;
@@ -35,12 +36,18 @@ export function ReturnBanner({
   advanceLabel: string | null;
   advanceNeedsNote: boolean;
   openYearAction: (() => Promise<void>) | null;
+  reopenAction: () => Promise<void>;
 }) {
   if (stage === "canceled") {
     return (
-      <section className="grid gap-1 rounded-lg border px-3 py-3">
-        <p className="text-sm font-medium">Canceled</p>
-        <p className="text-sm text-muted-foreground">The client cancelled this return. It stays off the active stages.</p>
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+        <div className="grid gap-1">
+          <p className="text-sm font-medium">Canceled</p>
+          <p className="text-sm text-muted-foreground">This file is closed. It stays off the active stages until someone reopens it.</p>
+        </div>
+        <form action={reopenAction}>
+          <Button type="submit" size="sm" variant="outline">Reopen</Button>
+        </form>
       </section>
     );
   }

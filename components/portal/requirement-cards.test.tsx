@@ -31,7 +31,7 @@ describe("RequirementCards", () => {
     render(<RequirementCards cards={[card()]} />);
     expect(screen.getByText("W-2s")).toBeInTheDocument();
     expect(screen.getByText("Needed")).toBeInTheDocument();
-    expect(screen.getByText("Choose file")).toBeInTheDocument();
+    expect(screen.getByText("Choose files")).toBeInTheDocument();
   });
 
   it("shows a correction note", () => {
@@ -41,6 +41,6 @@ describe("RequirementCards", () => {
 
   it("hides the upload when the return is read only", () => {
     render(<RequirementCards cards={[card()]} readOnly />);
-    expect(screen.queryByText("Choose file")).not.toBeInTheDocument();
+    expect(screen.queryByText("Choose files")).not.toBeInTheDocument();
   });
 });

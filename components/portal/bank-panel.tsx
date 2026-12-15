@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { signDocument } from "@/lib/actions";
+import { ActionForm, SubmitButton } from "@/components/action-form";
+import { signDocumentForm } from "@/lib/actions";
 import { emptyClientIntake, feeIntervals, type ClientIntake } from "@/lib/client-intake";
 import { bankMethods, type BankMethod } from "@/lib/intake-forms";
 import type { SignatureRecord } from "@/lib/types";
@@ -24,7 +25,17 @@ function methodLabel(method: BankMethod): string {
   }
 }
 
-export function BankPanel({ signed, intake = emptyClientIntake() }: { signed: SignatureRecord | null; intake?: ClientIntake }) {
+export function BankPanel({
+  signed,
+  intake = emptyClientIntake(),
+  cardSetup,
+  cardUnavailable = false,
+}: {
+  signed: SignatureRecord | null;
+  intake?: ClientIntake;
+  cardSetup: boolean;
+  cardUnavailable?: boolean;
+}) {
   const [method, setMethod] = useState<BankMethod>("direct_deposit");
   const needsAccount = method !== "paper_check";
   return (
@@ -38,7 +49,7 @@ export function BankPanel({ signed, intake = emptyClientIntake() }: { signed: Si
           Download signed authorization
         </a>
       ) : (
-        <form action={signDocument} className="grid gap-3">
+        <ActionForm action={signDocumentForm} className="grid gap-3">
           <input type="hidden" name="kind" value="bank" />
           <label className="grid gap-1 text-sm">
             How should the return handle the money?
@@ -88,15 +99,18 @@ export function BankPanel({ signed, intake = emptyClientIntake() }: { signed: Si
             </select>
           </label>
           <p className="text-sm text-muted-foreground">
-            {intake.cardLast4 ? `Card on file ends in ${intake.cardLast4}.` : "No card is on file yet. Add one in Stripe before the firm charges a fee."}
+            {intake.cardLast4 ? `Card on file ends in ${intake.cardLast4}.` : cardSetup ? "No card is on file yet. Add one in Stripe before the firm charges a fee." : "No card is on file. The firm will send an invoice."}
           </p>
-          <SignaturePad />
-          <Button type="submit" className="w-fit">Sign authorization</Button>
-        </form>
+          <SignaturePad allowType defaultName={intake.legalName} />
+          <SubmitButton className="w-fit" pendingLabel="Signing…">Sign authorization</SubmitButton>
+        </ActionForm>
       )}
-      <form action="/api/stripe/setup" method="post">
-        <Button type="submit" variant="outline" className="w-fit">Save a card in Stripe</Button>
-      </form>
+      {cardSetup ? (
+        <form action="/api/stripe/setup" method="post">
+          <Button type="submit" variant="outline" className="w-fit">Save a card in Stripe</Button>
+        </form>
+      ) : null}
+      {cardUnavailable ? <p role="alert" className="text-sm text-destructive">Stripe could not start saving a card. Try again later, or message the firm.</p> : null}
     </section>
   );
 }

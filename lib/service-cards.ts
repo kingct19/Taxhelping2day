@@ -11,8 +11,8 @@ export type ServiceCard = {
 };
 
 type CardRates = {
-  bookkeepingLow: number;
-  bookkeepingHigh: number;
+  bookkeepingBasic: number;
+  bookkeepingMid: number;
   planning: number;
   quarterlyEstimates: number;
   auditHourly: number;
@@ -62,7 +62,7 @@ export function defaultServiceCards(): ServiceCard[] {
     {
       id: "audit",
       title: "Audit representation",
-      detail: "Representation with the IRS, billed by the hour after the work.",
+      detail: "Representation with the IRS for returns we prepare, included in the fee. Court appearances and travel are billed by the hour.",
       image: "/photos/stock/practice.jpg",
       imageAlt: "Downtown Hamilton, Texas",
     },
@@ -107,7 +107,7 @@ export function serviceCardPrice(id: ServiceCardId, rates: CardRates): string {
     case "tax_return":
       return "Priced from the data form";
     case "bookkeeping":
-      return `${money(rates.bookkeepingLow)} a month, up to ${money(rates.bookkeepingHigh)}`;
+      return `${money(rates.bookkeepingBasic)} or ${money(rates.bookkeepingMid)} a month. Full service is quoted.`;
     case "payroll":
       return "Priced from the number of W-2 and 1099 forms";
     case "estimates":
@@ -115,7 +115,7 @@ export function serviceCardPrice(id: ServiceCardId, rates: CardRates): string {
     case "planning":
       return money(rates.planning);
     case "audit":
-      return `${money(rates.auditHourly)} an hour, billed after the work`;
+      return `Included with returns we prepare. ${money(rates.auditHourly)} an hour for court and travel`;
     default: {
       const exhaustive: never = id;
       return exhaustive;

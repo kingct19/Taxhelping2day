@@ -14,7 +14,7 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function ClientFacts({ profile, catalog }: { profile: Profile; catalog: FilingCatalog }) {
+export function ClientFacts({ profile, catalog, identityLocked = false }: { profile: Profile; catalog: FilingCatalog; identityLocked?: boolean }) {
   const address = [profile.address, profile.city, profile.state, profile.zip].filter(Boolean).join(", ");
   const filingTypes = filingTypesOf(profile).map((type) => catalogLabel(catalog, type)).join(", ");
   return (
@@ -26,7 +26,7 @@ export function ClientFacts({ profile, catalog }: { profile: Profile; catalog: F
         <Row label="Filing" value={filingTypes} />
         <Row label="Spouse" value={profile.spouseName} />
         <Row label="Tax years" value={profile.taxYears} />
-        <Row label="Taxpayer ID" value={profile.taxIdLast4 ? `Ending ${profile.taxIdLast4}` : ""} />
+        <Row label="Taxpayer ID" value={identityLocked ? "Restricted" : profile.taxIdLast4 ? `Ending ${profile.taxIdLast4}` : ""} />
         <Row label="Client since" value={shortDate(profile.createdAt)} />
         <Row label="Portal accepted" value={profile.portalAcceptedAt ? shortDate(profile.portalAcceptedAt) : ""} />
       </ul>

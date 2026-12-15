@@ -5,6 +5,7 @@ import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { packetDb } from "@/lib/docuseal";
 import { bothPartyDocuments, type BothPartyKind } from "@/lib/practice-smartdocs";
+import { providerFetch } from "@/lib/provider-fetch";
 
 type Area = { x: number; y: number; w: number; h: number; page: number };
 type PlacedField = {
@@ -131,7 +132,7 @@ function docusealKey() {
 }
 
 async function docusealRequest(pathName: string, method: "GET" | "POST" | "PUT", body?: unknown) {
-  const response = await fetch(`https://api.docuseal.com${pathName}`, {
+  const response = await providerFetch(`https://api.docuseal.com${pathName}`, {
     method,
     headers: { "X-Auth-Token": docusealKey(), "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,

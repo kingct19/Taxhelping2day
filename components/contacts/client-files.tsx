@@ -1,7 +1,8 @@
+import { DeleteDocumentButton } from "@/components/contacts/delete-document-button";
 import { shortDate } from "@/lib/return-progress";
 import { documentKindLabel, type DocumentRecord } from "@/lib/types";
 
-export function ClientFiles({ documents }: { documents: DocumentRecord[] }) {
+export function ClientFiles({ profileId, documents }: { profileId: string; documents: DocumentRecord[] }) {
   const listed = [...documents].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return (
     <section className="grid content-start gap-2 rounded-lg border p-3">
@@ -18,7 +19,10 @@ export function ClientFiles({ documents }: { documents: DocumentRecord[] }) {
                   </a>
                   <p className="mt-0.5 text-sm text-muted-foreground">{documentKindLabel(document.kind)}</p>
                 </div>
-                <span className="shrink-0 text-sm text-muted-foreground">{shortDate(document.createdAt)}</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-sm text-muted-foreground">{shortDate(document.createdAt)}</span>
+                  <DeleteDocumentButton profileId={profileId} documentId={document.id} name={name} />
+                </div>
               </li>
             );
           })}

@@ -12,7 +12,7 @@ export function ReturnRow({ href, className, children }: { href: string; classNa
     const target = event.target;
     // Menus and dialogs render outside the row, but their clicks still bubble here.
     if (!(target instanceof Node) || !event.currentTarget.contains(target)) return;
-    if (target instanceof Element && target.closest("a, button")) return;
+    if (target instanceof Element && target.closest("a, button, input, label, select")) return;
     open();
   };
 

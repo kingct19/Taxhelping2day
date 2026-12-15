@@ -5,7 +5,7 @@ import { filingPlace } from "@/lib/next-action";
 import { clientOwes, staffOwes } from "@/lib/request-thread";
 import { missingRequiredChecks, preparationChecklist, recordedCheckCount, reviewChecklist, type DeskIssue } from "@/lib/return-desk";
 import { returnTabHref, type ReturnTab } from "@/lib/return-progress";
-import { stageIndex, type Stage } from "@/lib/return-workflow";
+import { engagementHasTaxReturn, stageIndex, type Stage } from "@/lib/return-workflow";
 import type { FilingStatus } from "@/lib/types";
 
 export type Readiness = "not_started" | "in_progress" | "complete" | "blocked" | "needs_attention" | "unknown";
@@ -165,7 +165,8 @@ function letterProgress(input: GateInput): string | null {
 }
 
 export function getLetterReadiness(input: GateInput): { readiness: Readiness; detail: string } {
-  const gaps = intakeGaps(input.profile, input.signatures, input.letter, returnDataFormReady(input.profile, input.workflow.desk, input.workflow.taxpayerType));
+  const dataReady = engagementHasTaxReturn(input.workflow.services) ? returnDataFormReady(input.profile, input.workflow.desk, input.workflow.taxpayerType) : Boolean(input.workflow.desk.serviceSavedAt);
+  const gaps = intakeGaps(input.profile, input.signatures, input.letter, dataReady, input.workflow.services);
   if (gaps.length === 0) return { readiness: "complete", detail: "The client finished the intake forms" };
   const progress = letterProgress(input);
   if (input.letter === "declined") return { readiness: "blocked", detail: progress ?? "The client declined the engagement letter" };

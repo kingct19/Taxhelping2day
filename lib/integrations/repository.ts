@@ -2,8 +2,10 @@ import { mkdir, readFile, rename, writeFile } from "fs/promises";
 import path from "path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { decryptText, encryptText } from "@/lib/crypto";
+import { isBookkeepingTier } from "@/lib/fee-schedule";
+import { isSubscriptionStatus, type ClientSubscription } from "@/lib/subscriptions";
 
-export const providers = ["google", "monday", "quickbooks", "resend"] as const;
+export const providers = ["google", "monday", "quickbooks", "resend", "stripe"] as const;
 export type Provider = (typeof providers)[number];
 
 export function isProvider(value: string): value is Provider {
@@ -55,7 +57,21 @@ export type IntegrationsRepository = {
   listLinks(provider: Provider, purpose?: string): Promise<IntegrationLink[]>;
   savePush(push: Omit<IntegrationPush, "updatedAt">): Promise<void>;
   listPushes(): Promise<IntegrationPush[]>;
+  hasEvent(id: string): Promise<boolean>;
+  recordEvent(event: { id: string; type: string; account: string }): Promise<void>;
+  claimEvent(event: { id: string; type: string; account: string }): Promise<boolean>;
+  releaseEvent(id: string): Promise<void>;
+  swapConnection(row: StoredConnection, expectedUpdatedAt: string): Promise<boolean>;
+  pruneExpired(now: Date): Promise<void>;
+  readSubscription(profileId: string): Promise<ClientSubscription | null>;
+  findSubscription(provider: ClientSubscription["provider"], externalId: string): Promise<ClientSubscription | null>;
+  saveSubscription(row: ClientSubscription): Promise<void>;
+  listSubscriptions(): Promise<ClientSubscription[]>;
 };
+
+type StoredEvent = { id: string; type: string; account: string; receivedAt: string };
+const keptEvents = 2000;
+const eventWindow = 90 * 24 * 60 * 60 * 1000;
 
 type SecretRow = {
   provider: Provider;
@@ -74,6 +90,8 @@ type FileDb = {
   links: IntegrationLink[];
   pushes: IntegrationPush[];
   states: FileState[];
+  events: StoredEvent[];
+  subscriptions: ClientSubscription[];
 };
 
 const dataDir = path.join(process.cwd(), "data");
@@ -81,7 +99,7 @@ const dbPath = path.join(dataDir, "integrations.json");
 const stateWindow = 15 * 60 * 1000;
 
 function emptyFile(): FileDb {
-  return { connections: [], links: [], pushes: [], states: [] };
+  return { connections: [], links: [], pushes: [], states: [], events: [], subscriptions: [] };
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -128,6 +146,8 @@ export function createMemoryRepository(seed?: FileDb): IntegrationsRepository {
       db.links = next.links;
       db.pushes = next.pushes;
       db.states = next.states;
+      db.events = next.events;
+      db.subscriptions = next.subscriptions;
     },
     encrypt: false,
   });
@@ -210,6 +230,63 @@ function repositoryFor(io: {
       const db = await io.read();
       return db.pushes;
     },
+    async hasEvent(id) {
+      const db = await io.read();
+      return db.events.some((event) => event.id === id);
+    },
+    async recordEvent(event) {
+      await update((db) => {
+        if (db.events.some((item) => item.id === event.id)) return;
+        db.events = [...db.events, { ...event, receivedAt: new Date().toISOString() }].slice(-keptEvents);
+      });
+    },
+    async claimEvent(event) {
+      let claimed = false;
+      await update((db) => {
+        if (db.events.some((item) => item.id === event.id)) return;
+        db.events = [...db.events, { ...event, receivedAt: new Date().toISOString() }].slice(-keptEvents);
+        claimed = true;
+      });
+      return claimed;
+    },
+    async releaseEvent(id) {
+      await update((db) => {
+        db.events = db.events.filter((item) => item.id !== id);
+      });
+    },
+    async swapConnection(row, expectedUpdatedAt) {
+      let swapped = false;
+      await update((db) => {
+        const index = db.connections.findIndex((item) => item.provider === row.provider);
+        if (index < 0 || db.connections[index].updatedAt !== expectedUpdatedAt) return;
+        db.connections[index] = io.encrypt ? secretConnection(row) : secretFromStored(row);
+        swapped = true;
+      });
+      return swapped;
+    },
+    async pruneExpired(now) {
+      await update((db) => {
+        db.states = db.states.filter((item) => now.getTime() - Date.parse(item.createdAt) < stateWindow);
+        db.events = db.events.filter((item) => now.getTime() - Date.parse(item.receivedAt) < eventWindow);
+      });
+    },
+    async readSubscription(profileId) {
+      const db = await io.read();
+      return db.subscriptions.find((row) => row.profileId === profileId) ?? null;
+    },
+    async findSubscription(provider, externalId) {
+      const db = await io.read();
+      return db.subscriptions.find((row) => row.provider === provider && row.externalId === externalId) ?? null;
+    },
+    async saveSubscription(row) {
+      await update((db) => {
+        db.subscriptions = [...db.subscriptions.filter((item) => item.profileId !== row.profileId), row];
+      });
+    },
+    async listSubscriptions() {
+      const db = await io.read();
+      return db.subscriptions;
+    },
   };
 }
 
@@ -268,6 +345,16 @@ function fileRepository(): IntegrationsRepository {
     listLinks: (provider, purpose) => lock(() => repo.listLinks(provider, purpose)),
     savePush: (push) => lock(() => repo.savePush(push)),
     listPushes: () => lock(() => repo.listPushes()),
+    hasEvent: (id) => lock(() => repo.hasEvent(id)),
+    recordEvent: (event) => lock(() => repo.recordEvent(event)),
+    claimEvent: (event) => lock(() => repo.claimEvent(event)),
+    releaseEvent: (id) => lock(() => repo.releaseEvent(id)),
+    swapConnection: (row, expectedUpdatedAt) => lock(() => repo.swapConnection(row, expectedUpdatedAt)),
+    pruneExpired: (now) => lock(() => repo.pruneExpired(now)),
+    readSubscription: (profileId) => lock(() => repo.readSubscription(profileId)),
+    findSubscription: (provider, externalId) => lock(() => repo.findSubscription(provider, externalId)),
+    saveSubscription: (row) => lock(() => repo.saveSubscription(row)),
+    listSubscriptions: () => lock(() => repo.listSubscriptions()),
   };
 }
 
@@ -284,7 +371,53 @@ function parseFile(raw: string): FileDb {
     links: Array.isArray(parsed.links) ? parsed.links.flatMap(parseLink) : [],
     pushes: Array.isArray(parsed.pushes) ? parsed.pushes.flatMap(parsePush) : [],
     states: Array.isArray(parsed.states) ? parsed.states.flatMap(parseState) : [],
+    events: Array.isArray(parsed.events) ? parsed.events.flatMap(parseEvent) : [],
+    subscriptions: Array.isArray(parsed.subscriptions) ? parsed.subscriptions.flatMap((row) => parseSubscription(row) ?? []) : [],
   };
+}
+
+function parseSubscription(value: unknown): ClientSubscription | null {
+  const row = asRecord(value);
+  const tier = typeof row.tier === "string" && isBookkeepingTier(row.tier) ? row.tier : null;
+  const status = typeof row.status === "string" && isSubscriptionStatus(row.status) ? row.status : null;
+  if (typeof row.profileId !== "string" || typeof row.externalId !== "string" || !tier || !status || typeof row.amountCents !== "number") return null;
+  return {
+    profileId: row.profileId,
+    provider: row.provider === "quickbooks" ? "quickbooks" : "stripe",
+    externalId: row.externalId,
+    tier,
+    amountCents: row.amountCents,
+    status,
+    startedAt: typeof row.startedAt === "string" ? row.startedAt : new Date(0).toISOString(),
+    canceledAt: typeof row.canceledAt === "string" ? row.canceledAt : null,
+    updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : new Date(0).toISOString(),
+  };
+}
+
+function subscriptionFromRow(value: unknown): ClientSubscription | null {
+  const row = asRecord(value);
+  return parseSubscription({
+    profileId: row.profile_id,
+    provider: row.provider,
+    externalId: row.external_id,
+    tier: row.tier,
+    amountCents: row.amount_cents,
+    status: row.status,
+    startedAt: row.started_at,
+    canceledAt: row.canceled_at,
+    updatedAt: row.updated_at,
+  });
+}
+
+function parseEvent(value: unknown): StoredEvent[] {
+  const row = asRecord(value);
+  if (typeof row.id !== "string" || typeof row.type !== "string") return [];
+  return [{
+    id: row.id,
+    type: row.type,
+    account: typeof row.account === "string" ? row.account : "",
+    receivedAt: typeof row.receivedAt === "string" ? row.receivedAt : new Date(0).toISOString(),
+  }];
 }
 
 function parseSecret(value: unknown): SecretRow[] {
@@ -434,6 +567,76 @@ function supabaseRepository(client: SupabaseClient): IntegrationsRepository {
         return push ? [push] : [];
       });
     },
+    async hasEvent(id) {
+      const { data, error } = await client.from("stripe_events").select("id").eq("id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      return Boolean(data);
+    },
+    async recordEvent(event) {
+      const { error } = await client.from("stripe_events").upsert(
+        { id: event.id, type: event.type, account: event.account, received_at: new Date().toISOString() },
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+      if (error) throw new Error(error.message);
+    },
+    async claimEvent(event) {
+      const { error } = await client.from("stripe_events").insert({ id: event.id, type: event.type, account: event.account, received_at: new Date().toISOString() });
+      if (error?.code === "23505") return false;
+      if (error) throw new Error(error.message);
+      return true;
+    },
+    async releaseEvent(id) {
+      const { error } = await client.from("stripe_events").delete().eq("id", id);
+      if (error) throw new Error(error.message);
+    },
+    async swapConnection(row, expectedUpdatedAt) {
+      const secret = secretConnection(row);
+      const { data, error } = await client.from("firm_connections").update({
+        token_encrypted: secret.tokenEncrypted,
+        refresh_encrypted: secret.refreshEncrypted,
+        expires_at: secret.expiresAt,
+        account_label: secret.accountLabel,
+        config: secret.config,
+        updated_at: secret.updatedAt,
+      }).eq("provider", row.provider).eq("updated_at", expectedUpdatedAt).select("provider");
+      if (error) throw new Error(error.message);
+      return (data ?? []).length > 0;
+    },
+    async pruneExpired(now) {
+      const states = await client.from("oauth_states").delete().lt("created_at", new Date(now.getTime() - stateWindow).toISOString());
+      if (states.error) throw new Error(states.error.message);
+      const events = await client.from("stripe_events").delete().lt("received_at", new Date(now.getTime() - eventWindow).toISOString());
+      if (events.error && events.error.code !== "PGRST205" && events.error.code !== "42P01") throw new Error(events.error.message);
+    },
+    async readSubscription(profileId) {
+      const { data, error } = await client.from("subscriptions").select("*").eq("profile_id", profileId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data ? subscriptionFromRow(data) : null;
+    },
+    async findSubscription(provider, externalId) {
+      const { data, error } = await client.from("subscriptions").select("*").eq("provider", provider).eq("external_id", externalId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data ? subscriptionFromRow(data) : null;
+    },
+    async saveSubscription(row) {
+      const { error } = await client.from("subscriptions").upsert({
+        profile_id: row.profileId,
+        provider: row.provider,
+        external_id: row.externalId,
+        tier: row.tier,
+        amount_cents: row.amountCents,
+        status: row.status,
+        started_at: row.startedAt,
+        canceled_at: row.canceledAt,
+        updated_at: row.updatedAt,
+      });
+      if (error) throw new Error(error.message);
+    },
+    async listSubscriptions() {
+      const { data, error } = await client.from("subscriptions").select("*");
+      if (error) throw new Error(error.message);
+      return (data ?? []).flatMap((row) => subscriptionFromRow(row) ?? []);
+    },
   };
 }
 
@@ -493,6 +696,7 @@ export function getIntegrations(): IntegrationsRepository {
   const url = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (url && key) cached = supabaseRepository(createClient(url, key, { auth: { persistSession: false } }));
+  else if (process.env.NODE_ENV === "production") throw new Error("Configure Supabase before connecting integrations in production.");
   else cached = fileRepository();
   return cached;
 }

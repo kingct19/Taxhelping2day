@@ -32,10 +32,19 @@ export function phoneCallHref(phone: string): string | null {
   return null;
 }
 
-export function staffEmails(): string[] {
-  const raw = process.env.STAFF_EMAILS ?? `${firm.email},chandler@studiosozo.dev,kingchandler19@gmail.com`;
-  return raw
+function emailList(raw: string | undefined): string[] {
+  return (raw ?? "")
     .split(",")
     .map((email) => email.trim().toLowerCase())
     .filter(Boolean);
+}
+
+export function staffEmails(): string[] {
+  const listed = emailList(process.env.STAFF_EMAILS);
+  if (listed.length === 0 && process.env.NODE_ENV === "production") throw new Error("Set STAFF_EMAILS before running the production desk.");
+  return [...new Set([firm.email, ...listed])];
+}
+
+export function ownerEmails(): string[] {
+  return [...new Set([firm.email, ...emailList(process.env.OWNER_EMAILS)])];
 }

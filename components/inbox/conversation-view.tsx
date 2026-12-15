@@ -5,14 +5,16 @@ import { ConversationHeader } from "@/components/inbox/conversation-header";
 import { InboxEmpty } from "@/components/inbox/inbox-empty";
 import { MessageBubble } from "@/components/inbox/message-bubble";
 import { ReplyComposer } from "@/components/inbox/reply-composer";
-import type { InboxConversation, InboxPerson } from "@/components/inbox/inbox-state";
+import { messageCountOf, type InboxConversation, type InboxPerson } from "@/components/inbox/inbox-state";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import type { SavedReply } from "@/lib/saved-replies";
 import type { ConversationPatch } from "@/lib/types";
 
 export function ConversationView({
   conversation,
   currentUserId,
   teammates,
+  savedReplies,
   taskHref,
   onBack,
   onToggleDetails,
@@ -21,6 +23,7 @@ export function ConversationView({
   conversation: InboxConversation | null;
   currentUserId: string;
   teammates: InboxPerson[];
+  savedReplies: SavedReply[];
   taskHref: string;
   onBack: () => void;
   onToggleDetails: () => void;
@@ -47,6 +50,7 @@ export function ConversationView({
       />
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-4 p-4">
+          {conversation.loaded === false && messageCountOf(conversation) > conversation.messages.length ? <p className="text-center text-sm text-muted-foreground" aria-live="polite">Loading earlier messages…</p> : null}
           {conversation.messages.map((message) => {
             const teammate = teammates.find((person) => person.id === message.authorId);
             const authorName = message.authorRole === "client" ? conversation.contactName || conversation.contactEmail : teammate?.name || teammate?.email || "Staff";
@@ -56,7 +60,7 @@ export function ConversationView({
           <div ref={bottomRef} />
         </div>
       </ScrollArea>
-      <ReplyComposer key={conversation.id} conversationId={conversation.id} suggestions={conversation.suggestions} />
+      <ReplyComposer key={conversation.id} conversationId={conversation.id} suggestions={conversation.suggestions} savedReplies={savedReplies} />
     </div>
   );
 }

@@ -1,7 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireProfile } from "@/lib/auth";
+import { isOwnerOrAdmin } from "@/lib/access";
+import { requireOwnerOrAdmin, requireProfile } from "@/lib/auth";
 import { builderConfigured, templateRole, type RemoteTemplate } from "@/lib/docuseal-builder";
 import { packetDb, signingApi, signingConfigured } from "@/lib/docuseal";
 import { addPracticeDocumentsToDocuseal } from "@/lib/practice-documents";
@@ -67,7 +68,7 @@ export async function sendEngagement(profileId: string, returnId: string) {
 }
 
 export async function createSmartdoc(formData: FormData) {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const name = String(formData.get("name") ?? "").trim();
   if (!name || name.length > 120) throw new Error("Name the document.");
   const db = packetDb();
@@ -80,7 +81,8 @@ export async function createSmartdoc(formData: FormData) {
 }
 
 export async function recordSavedTemplate(templateRef: string, docusealId: number): Promise<{ error?: string }> {
-  await requireProfile("staff");
+  const editor = await requireProfile("staff");
+  if (!isOwnerOrAdmin(editor)) return { error: "Only an owner or admin can change practice documents." };
   const db = packetDb();
   if (!db || !builderConfigured()) return { error: "Configure DocuSeal before saving a document." };
   if (!uuidPattern.test(templateRef) || !Number.isSafeInteger(docusealId) || docusealId <= 0) {
@@ -113,7 +115,7 @@ export async function recordSavedTemplate(templateRef: string, docusealId: numbe
 }
 
 export async function setSmartdocArchived(templateRef: string, archived: boolean) {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const db = packetDb();
   if (!db || !uuidPattern.test(templateRef)) throw new Error("Document not found.");
   const { error } = await db.from("signing_templates").update({
@@ -143,7 +145,8 @@ async function deliverSmartdoc(templateRef: string, profileId: string, returnId:
 }
 
 export async function publishPracticeDocuments(): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  const editor = await requireProfile("staff");
+  if (!isOwnerOrAdmin(editor)) return { error: "Only an owner or admin can change practice documents." };
   try {
     const result = await addPracticeDocumentsToDocuseal();
     revalidatePath("/smartdocs");
@@ -174,7 +177,7 @@ export async function sendSmartdocToReturn(profileId: string, returnId: string, 
 }
 
 export async function setEngagementTemplate(templateRef: string) {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const db = packetDb();
   if (!db || !uuidPattern.test(templateRef)) throw new Error("Document not found.");
   const templateResult = await db.from("signing_templates").select("id,docuseal_template_id,archived_at").eq("id", templateRef).maybeSingle();

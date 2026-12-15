@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ClientFacts } from "@/components/contacts/client-facts";
+import type { StaffAccess } from "@/lib/access";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { clientTabHref, partitionReturns, returnTitle } from "@/lib/client-file";
@@ -7,6 +8,8 @@ import { catalogLabel, type FilingCatalog } from "@/lib/filing-catalog";
 import { shortDate } from "@/lib/return-progress";
 import { stages, type TeamReturn } from "@/lib/return-workflow";
 import { filingTypesOf, type DocumentRecord, type IdentityNote, type Profile, type SignatureRecord } from "@/lib/types";
+
+const restricted = "Restricted";
 
 function SnapshotRow({ label, value }: { label: string; value: string }) {
   return (
@@ -25,6 +28,7 @@ export function ClientOverview({
   documents,
   signatures,
   identity,
+  access,
 }: {
   profile: Profile;
   catalog: FilingCatalog;
@@ -33,6 +37,7 @@ export function ClientOverview({
   documents: DocumentRecord[];
   signatures: SignatureRecord[];
   identity: IdentityNote | null;
+  access: StaffAccess;
 }) {
   const { open, filed } = partitionReturns(returns);
   const engagement = signatures.find((item) => item.kind === "engagement") ?? null;
@@ -67,7 +72,7 @@ export function ClientOverview({
           </ul>
         )}
       </section>
-      <ClientFacts profile={profile} catalog={catalog} />
+      <ClientFacts profile={profile} catalog={catalog} identityLocked={!access.identity} />
       <section className="grid content-start gap-3 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-medium">On this file</h2>
@@ -79,12 +84,12 @@ export function ClientOverview({
           <SnapshotRow label="Filing" value={filing} />
           <SnapshotRow label="Open returns" value={open.length === 0 ? "None" : String(open.length)} />
           <SnapshotRow label="Filed years" value={filed.length === 0 ? "None" : String(filed.length)} />
-          <SnapshotRow label="Files" value={documents.length === 0 ? "None uploaded" : String(documents.length)} />
-          <SnapshotRow label="Engagement letter" value={engagement ? `Signed ${shortDate(engagement.signedAt)}` : "Still open"} />
-          <SnapshotRow label="Form 2848" value={poa ? `Signed ${shortDate(poa.signedAt)}` : "Still open"} />
+          <SnapshotRow label="Files" value={!access.documents ? restricted : documents.length === 0 ? "None uploaded" : String(documents.length)} />
+          <SnapshotRow label="Engagement letter" value={!access.signedForms ? restricted : engagement ? `Signed ${shortDate(engagement.signedAt)}` : "Still open"} />
+          <SnapshotRow label="Form 2848" value={!access.signedForms ? restricted : poa ? `Signed ${shortDate(poa.signedAt)}` : "Still open"} />
           <SnapshotRow
             label="Identity"
-            value={identity?.attested ? `Checked${identity.attestedAt ? ` ${shortDate(identity.attestedAt)}` : ""}` : "Still open"}
+            value={!access.identity ? restricted : identity?.attested ? `Checked${identity.attestedAt ? ` ${shortDate(identity.attestedAt)}` : ""}` : "Still open"}
           />
         </ul>
       </section>

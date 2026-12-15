@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 
 function yesNoSelect(name: string, value: string) {
   return (
-    <select className="h-9 rounded-lg border bg-background px-2" name={name} defaultValue={value}>
+    <select id={name} className="h-9 rounded-lg border bg-background px-2" name={name} defaultValue={value}>
       <option value="">Not answered</option>
       <option value="yes">Yes</option>
       <option value="no">No</option>

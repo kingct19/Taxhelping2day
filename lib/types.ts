@@ -1,4 +1,5 @@
 import type { ClientIntake, IntakeSecretInput } from "@/lib/client-intake";
+import type { StaffAccess } from "@/lib/access";
 import type { StaffRank, StaffStatus } from "@/lib/teammates";
 
 export const taxpayerTypes = ["individual", "business", "nonprofit"] as const;
@@ -9,6 +10,23 @@ export type DocumentKind = (typeof documentKinds)[number];
 
 export const signatureKinds = ["engagement", "poa", "poa_spouse", "poa_business", "bank"] as const;
 export type SignatureKind = (typeof signatureKinds)[number];
+
+export function templateSignatureKind(templateKind: string | null | undefined): SignatureKind | null {
+  switch (templateKind) {
+    case "engagement":
+      return "engagement";
+    case "payment":
+      return "bank";
+    case "poa":
+      return "poa";
+    case "poa_spouse":
+      return "poa_spouse";
+    case "poa_business":
+      return "poa_business";
+    default:
+      return null;
+  }
+}
 
 export const requestStates = ["open", "responded", "unavailable", "replacement", "accepted", "waived"] as const;
 export type RequestState = (typeof requestStates)[number];
@@ -118,7 +136,7 @@ export function normalizeFiling(value: Partial<FilingRecord> & Pick<FilingRecord
 export const efileSigners = ["taxpayer", "spouse"] as const;
 export type EfileSigner = (typeof efileSigners)[number];
 
-export const efileMethods = ["manual", "attested"] as const;
+export const efileMethods = ["manual", "attested", "docuseal"] as const;
 export type EfileMethod = (typeof efileMethods)[number];
 
 export type EfileAuthorization = {
@@ -154,6 +172,7 @@ export type Profile = {
   role: Role;
   staffRank: StaffRank;
   staffStatus: StaffStatus;
+  staffAccess?: StaffAccess;
   name: string;
   phone: string;
   address: string;
@@ -170,6 +189,7 @@ export type Profile = {
   snoozedUntil: string | null;
   avatarPath: string | null;
   portalAcceptedAt: string | null;
+  archivedAt?: string | null;
   intake?: ClientIntake;
 };
 
@@ -219,6 +239,8 @@ export type MessageAttachment = {
   documentId: string | null;
   url: string;
 };
+
+export type FormResult = { error: string | null; notice?: string };
 
 export type Message = {
   requestState?: RequestState | null;
@@ -337,13 +359,23 @@ export function filingTypesOf(profile: Pick<Profile, "taxpayerType" | "filingTyp
 
 export function primaryFilingType(types: readonly string[]): TaxpayerType {
   if (types.includes("individual")) return "individual";
-  if (types.includes("business")) return "business";
+  if (types.includes("business") || types.includes(corporateFilingType)) return "business";
   if (types.includes("nonprofit")) return "nonprofit";
   return "individual";
 }
 
+export function isDocumentKind(value: string): value is DocumentKind {
+  return documentKinds.some((item) => item === value);
+}
+
 export function isTaxpayerType(value: string): value is TaxpayerType {
   return taxpayerTypes.some((item) => item === value);
+}
+
+export const corporateFilingType = "corporate";
+
+export function isBuiltInFilingType(value: string): boolean {
+  return isTaxpayerType(value) || value === corporateFilingType;
 }
 
 export function taxpayerTypeLabel(type: TaxpayerType): string {

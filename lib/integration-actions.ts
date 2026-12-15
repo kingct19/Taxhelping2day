@@ -1,17 +1,21 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isOwnerOrAdmin } from "@/lib/access";
 import { requireProfile } from "@/lib/auth";
+import { reportError } from "@/lib/monitoring";
 import { emailTemplateIds, readEmailTemplates } from "@/lib/email-templates";
 import { readGoogleConfig } from "@/lib/integrations/config";
+import { revokeGoogle } from "@/lib/integrations/google";
 import { formatFrom, isMailbox, publishDeskTemplates, readResendConfig } from "@/lib/integrations/resend";
 import { resendAccess, revokeResend } from "@/lib/integrations/resend-auth";
 import { listMondayBoards, listMondayColumns, mondayConfig, saveMondayConfig } from "@/lib/integrations/monday";
 import { writeConnection } from "@/lib/integrations/oauth";
-import { getIntegrations, isProvider } from "@/lib/integrations/repository";
-import { listServiceItems, saveQuickBooksItem } from "@/lib/integrations/quickbooks";
+import { getIntegrations, isProvider, type Provider } from "@/lib/integrations/repository";
+import { listServiceItems, revokeQuickBooks, saveQuickBooksItem } from "@/lib/integrations/quickbooks";
 import { isMondayField, mondayFields } from "@/lib/integrations/rules";
-import { deliverQuickBooksInvoice, quickBooksConnected, retryAlerts } from "@/lib/integrations/sync";
+import { deliverInvoice, invoicingConnected, recordOfflinePayment, retryAlerts, type DeliveryMode } from "@/lib/integrations/invoicing";
+import { disconnectStripe, requireStripeAccount, saveStripeDaysUntilDue } from "@/lib/integrations/stripe-connect";
 
 async function requireOwner() {
   const staff = await requireProfile("staff");
@@ -23,18 +27,39 @@ export async function disconnectIntegration(formData: FormData): Promise<void> {
   await requireOwner();
   const provider = String(formData.get("provider") ?? "");
   if (!isProvider(provider)) throw new Error("Unknown integration.");
-  if (provider === "resend") {
-    const current = await getIntegrations().readConnection("resend");
-    if (current?.refresh) {
-      try {
-        await revokeResend(current.refresh);
-      } catch (error) {
-        console.error(error);
-      }
-    }
+  if (provider === "stripe") {
+    await disconnectStripe();
+    revalidatePath("/settings/integrations");
+    return;
+  }
+  const current = await getIntegrations().readConnection(provider);
+  try {
+    await revokeTokens(provider, current?.token ?? null, current?.refresh ?? null);
+  } catch (error) {
+    reportError(`Could not revoke the ${provider} token on disconnect`, error);
   }
   await getIntegrations().deleteConnection(provider);
   revalidatePath("/settings/integrations");
+}
+
+async function revokeTokens(provider: Exclude<Provider, "stripe">, token: string | null, refresh: string | null): Promise<void> {
+  switch (provider) {
+    case "resend":
+      if (refresh) await revokeResend(refresh);
+      return;
+    case "google":
+      if (refresh || token) await revokeGoogle(refresh || token || "");
+      return;
+    case "quickbooks":
+      if (refresh || token) await revokeQuickBooks(refresh || token || "");
+      return;
+    case "monday":
+      return;
+    default: {
+      const unhandled: never = provider;
+      throw new Error(`Unknown integration: ${String(unhandled)}`);
+    }
+  }
 }
 
 export async function saveMondayBoard(formData: FormData): Promise<void> {
@@ -98,12 +123,12 @@ export async function saveResend(formData: FormData): Promise<void> {
   });
   revalidatePath("/settings/integrations");
   revalidatePath("/settings/notifications");
-  revalidatePath("/settings/saved-replies");
+  revalidatePath("/settings/email-templates");
 }
 
 export async function saveEmailMessages(formData: FormData): Promise<void> {
   const staff = await requireProfile("staff");
-  if (staff.staffRank !== "owner") throw new Error("Only an owner can change these emails.");
+  if (!isOwnerOrAdmin(staff)) throw new Error("Only an owner or admin can change these emails.");
   const current = await getIntegrations().readConnection("resend");
   const config = readResendConfig(current?.config);
   const submitted = Object.fromEntries(emailTemplateIds.flatMap((id) => {
@@ -127,7 +152,7 @@ export async function saveEmailMessages(formData: FormData): Promise<void> {
     config: { fromName: kept.fromName, fromEmail: kept.fromEmail, templates, published },
     updatedAt: new Date().toISOString(),
   });
-  revalidatePath("/settings/saved-replies");
+  revalidatePath("/settings/email-templates");
   revalidatePath("/settings/integrations");
 }
 
@@ -150,11 +175,28 @@ export async function retryIntegrationPushes(formData: FormData): Promise<void> 
   revalidatePath(`/returns/${profileId}/${returnId}`);
 }
 
-export async function approveAndSendInvoice(profileId: string, returnId: string): Promise<void> {
+export async function approveAndSendInvoice(profileId: string, returnId: string, mode: DeliveryMode): Promise<void> {
   const staff = await requireProfile("staff");
-  if (staff.staffRank !== "owner") throw new Error("Only an owner can send the QuickBooks invoice.");
-  if (!(await quickBooksConnected())) throw new Error("QuickBooks is not connected.");
-  await deliverQuickBooksInvoice(returnId);
+  if (!isOwnerOrAdmin(staff)) throw new Error("Only an owner or admin can send the invoice.");
+  if (!(await invoicingConnected())) throw new Error("Connect QuickBooks or Stripe in Settings first.");
+  await deliverInvoice(returnId, mode);
   revalidatePath(`/returns/${profileId}/${returnId}`);
   revalidatePath("/portal");
+}
+
+export async function recordInvoicePayment(profileId: string, returnId: string, invoiceId: string): Promise<void> {
+  const staff = await requireProfile("staff");
+  if (!isOwnerOrAdmin(staff)) throw new Error("Only an owner or admin can record a payment.");
+  await recordOfflinePayment(returnId, invoiceId);
+  revalidatePath(`/returns/${profileId}/${returnId}`);
+  revalidatePath("/portal");
+}
+
+export async function saveStripeSettings(formData: FormData): Promise<void> {
+  await requireOwner();
+  await requireStripeAccount();
+  const days = Number(String(formData.get("daysUntilDue") ?? ""));
+  if (!Number.isInteger(days) || days < 0 || days > 365) throw new Error("Enter a due date between 0 and 365 days.");
+  await saveStripeDaysUntilDue(days);
+  revalidatePath("/settings/integrations");
 }

@@ -16,6 +16,7 @@ import { syncReturn } from "@/lib/integrations/sync";
 import { seedOrganizer } from "@/lib/organizer";
 import { requestThreads } from "@/lib/request-thread";
 import { stageIndex, stageOrder, stages, type Stage, type TeamReturn } from "@/lib/return-workflow";
+import { reportError } from "@/lib/monitoring";
 import { getStore } from "@/lib/store";
 import { isActiveStaff } from "@/lib/teammates";
 import type { Profile } from "@/lib/types";
@@ -117,7 +118,7 @@ async function moveReturn(current: TeamReturn, rule: Automation, stage: Stage): 
     });
   }
   await syncReturn(current.id);
-  const fresh = (await store.listTeamReturns()).find((row) => row.id === current.id);
+  const fresh = await store.getReturn(current.id);
   return fresh ?? { ...current, stage };
 }
 
@@ -184,7 +185,8 @@ async function applyRule(rule: Automation, item: TeamReturn, key: string, revali
       const { sendAutomationDocument } = await import("@/lib/smartdoc-delivery");
       const sent = await sendAutomationDocument(rule.smartdocTemplateId, current.profileId, current.id);
       if (sent.error && !sent.skipped) await note(`Automation “${rule.name}” could not send ${sent.name}. ${sent.error}`);
-    } catch {
+    } catch (error) {
+      reportError("Automation document send failed", error);
       await note(`Automation “${rule.name}” could not send the document.`);
     }
   }
@@ -198,20 +200,20 @@ async function runForReturn(signal: ReturnSignal) {
   const { ensurePaymentAutomation } = await import("@/lib/smartdoc-automation");
   await ensurePaymentAutomation();
   const store = getStore();
-  let item = (await store.listTeamReturns()).find((row) => row.id === signal.returnId);
+  let item = await store.getReturn(signal.returnId);
   if (!item || item.archivedAt || item.stage === "canceled") return;
   const started = item.stage;
   const rules = (await store.listAutomations()).filter((rule) => rule.enabled);
   const now = new Date();
   const revalidate = signal.revalidate !== false;
   for (const rule of rules) {
-    item = (await store.listTeamReturns()).find((row) => row.id === signal.returnId) ?? item;
+    item = await store.getReturn(signal.returnId) ?? item;
     if (!matches(rule, signal, item, now)) continue;
     const key = fireKey(rule, signal, item);
     if (!key) continue;
     item = await applyRule(rule, item, key, revalidate);
   }
-  item = (await store.listTeamReturns()).find((row) => row.id === signal.returnId) ?? item;
+  item = await store.getReturn(signal.returnId) ?? item;
   const chained = signal.kind === "entered_stage" && signal.chained === true;
   if (!chained && item.stage !== started && item.stageEnteredAt) {
     await runForReturn({
@@ -227,7 +229,7 @@ async function runForReturn(signal: ReturnSignal) {
 
 async function ensureOpenReturn(profile: Profile): Promise<TeamReturn | null> {
   const store = getStore();
-  const open = (await store.listTeamReturns()).filter((row) => row.profileId === profile.id && !row.archivedAt);
+  const open = (await store.listTeamReturns(profile.id)).filter((row) => row.profileId === profile.id && !row.archivedAt);
   if (open.length > 0) {
     const year = currentFilingYear();
     return open.find((row) => row.taxYear === year) ?? [...open].sort((a, b) => b.taxYear - a.taxYear)[0];
@@ -243,7 +245,7 @@ async function ensureOpenReturn(profile: Profile): Promise<TeamReturn | null> {
     source: "inquiry",
     services: [],
   });
-  const again = (await store.listTeamReturns()).filter((row) => row.profileId === profile.id && !row.archivedAt);
+  const again = (await store.listTeamReturns(profile.id)).filter((row) => row.profileId === profile.id && !row.archivedAt);
   const opened = again.find((row) => row.taxYear === year) ?? again[0] ?? null;
   if (opened) await syncReturn(opened.id);
   return opened;
@@ -269,7 +271,7 @@ export async function runProfileComplete(profileId: string) {
   const store = getStore();
   const profile = await store.getProfile(profileId);
   if (!profile || profile.role !== "client") return;
-  const open = (await store.listTeamReturns()).filter((row) => row.profileId === profileId && !row.archivedAt);
+  const open = (await store.listTeamReturns(profileId)).filter((row) => row.profileId === profileId && !row.archivedAt);
   const filing = (profile.filingTypes?.length ?? 0) > 0 || open.some((row) => row.desk.intakeAnswered);
   if (!profile.name.trim() || !profile.address.trim() || !profile.taxIdLast4 || !filing) return;
   for (const item of open) {
@@ -313,7 +315,7 @@ export async function runReturnCancelled(returnId: string) {
 }
 
 export async function runEnteredStage(returnId: string) {
-  const item = (await getStore().listTeamReturns()).find((row) => row.id === returnId);
+  const item = await getStore().getReturn(returnId);
   if (!item) return;
   await runForReturn({
     kind: "entered_stage",

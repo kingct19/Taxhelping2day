@@ -1,17 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
-export function SettingsMobileNav() {
+export function SettingsMobileNav({ full }: { full: boolean }) {
   const pathname = usePathname();
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    setOpen(false);
-  }, [pathname]);
+  const [openPath, setOpenPath] = useState<string | null>(null);
+  const open = openPath === pathname;
+  const setOpen = (next: boolean) => setOpenPath(next ? pathname : null);
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -23,7 +21,7 @@ export function SettingsMobileNav() {
           <SheetTitle>Settings</SheetTitle>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <SettingsNav />
+          <SettingsNav full={full} />
         </div>
       </SheetContent>
     </Sheet>

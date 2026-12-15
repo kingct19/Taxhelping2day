@@ -10,7 +10,8 @@ import { returnDataFormReady } from "@/lib/data-wizard";
 import { poaKind, poaPartyLabel, requiredPoaParties, signedKind } from "@/lib/intake-forms";
 import type { ReturnDesk } from "@/lib/return-desk";
 import { packetFiles, packetSigners } from "@/lib/smartdoc-prefill";
-import type { Profile, SignatureRecord, TaxpayerType } from "@/lib/types";
+import { engagementHasTaxReturn } from "@/lib/return-workflow";
+import type { Profile, ServiceLine, SignatureRecord, TaxpayerType } from "@/lib/types";
 
 type TemplatePreview = { id: string; name: string; kind: string | null; docuseal_template_id: number | null; archived_at: string | null };
 type PacketRow = { id: string; template_id: number | null; template_ref: string | null; status: string; signer_states?: unknown; files?: unknown };
@@ -109,6 +110,7 @@ export async function FormsTab({
   signatures,
   desk,
   taxpayerType,
+  services,
 }: {
   profileId: string;
   returnId: string;
@@ -118,10 +120,11 @@ export async function FormsTab({
   signatures: SignatureRecord[];
   desk: ReturnDesk;
   taxpayerType: TaxpayerType;
+  services: readonly ServiceLine[];
 }) {
   const poa = signatures.find((item) => item.kind === "poa") ?? null;
   const bank = signedKind(signatures, "bank");
-  const ready = returnDataFormReady(profile, desk, taxpayerType);
+  const ready = engagementHasTaxReturn(services) ? returnDataFormReady(profile, desk, taxpayerType) : Boolean(desk.serviceSavedAt);
   const db = packetDb();
   const [previews, templatesResult, packetsResult] = await Promise.all([
     templatePreviewUrls(),
@@ -168,7 +171,7 @@ export async function FormsTab({
         <FormRow title="Engagement letter" detail="The agreement for this return." status={letterLabel(letter)} tone={letterTone(letter)} src={letterPreview} download={letterDownload}>
           <EngagementPacket profileId={profileId} returnId={returnId} email={email} embedded />
         </FormRow>
-        {requiredPoaParties(profile).map((party) => {
+        {requiredPoaParties(profile, services).map((party) => {
           const signed = party === "taxpayer" ? poa : signedKind(signatures, poaKind(party));
           return (
             <FormRow

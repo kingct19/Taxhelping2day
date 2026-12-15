@@ -22,8 +22,11 @@ export function useSavedState<T>(key: string, fallback: T, accept: (value: unkno
   const [readyKey, setReadyKey] = useState<string | null>(null);
   const acceptRef = useRef(accept);
   const fallbackRef = useRef(fallback);
-  acceptRef.current = accept;
-  fallbackRef.current = fallback;
+
+  useEffect(() => {
+    acceptRef.current = accept;
+    fallbackRef.current = fallback;
+  });
 
   useEffect(() => {
     const saved = readSaved(key, acceptRef.current);

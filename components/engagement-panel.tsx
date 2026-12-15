@@ -1,6 +1,7 @@
 import { FilingTypeForm } from "@/components/portal/filing-needs-form";
 import { advanceEngagement, openNextYear, saveEngagementFacts, saveInvoiceRecord, sendBackEngagement, sendOrganizer } from "@/lib/actions";
 import { advanceBlocker, missingOrganizer, sendBackBlocker } from "@/lib/engagement";
+import { bookkeepingTierLabel, bookkeepingTiers } from "@/lib/fee-schedule";
 import { nextEngagementStage, sendBackTarget, serviceLabel, sourceLabel, stageOrder, stages, type TeamReturn } from "@/lib/return-workflow";
 import type { RequestThread } from "@/lib/request-thread";
 import { filingTypesOf, invoiceStatuses, leadSources, serviceLines, type EfileAuthorization, type FilingRecord, type Invoice, type InvoiceStatus, type Profile, type SignatureRecord } from "@/lib/types";
@@ -99,6 +100,12 @@ export function EngagementPanel({
             </label>
           ))}
           <label className="grid gap-1">
+            Bookkeeping level
+            <select name="bookkeepingTier" defaultValue={item.desk.serviceChoices.bookkeepingTier} className={selectStyle}>
+              {bookkeepingTiers.map((tier) => <option key={tier} value={tier}>{bookkeepingTierLabel(tier)}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1">
             Bookkeeping months
             <Input name="bookkeepingMonths" type="number" min={1} max={12} defaultValue={item.desk.serviceChoices.bookkeepingMonths} />
           </label>
@@ -108,7 +115,7 @@ export function EngagementPanel({
           </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" name="audit" value="yes" defaultChecked={item.desk.serviceChoices.auditRequested} />
-            Audit representation, billed by the hour
+            Audit representation (court and travel billed by the hour)
           </label>
         </fieldset>
         <Button className="w-fit" type="submit" variant="outline" size="sm">Save services</Button>

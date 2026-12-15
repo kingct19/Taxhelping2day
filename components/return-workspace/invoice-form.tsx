@@ -1,11 +1,12 @@
-import { QuickBooksLogo } from "@/components/logos/quickbooks";
+import { BillingLogo } from "@/components/logos/billing-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { saveInvoiceRecord } from "@/lib/actions";
-import { approveAndSendInvoice } from "@/lib/integration-actions";
+import { approveAndSendInvoice, recordInvoicePayment } from "@/lib/integration-actions";
 import { formatDollars, returnFieldClass } from "@/lib/return-progress";
 import { invoiceStatuses, type InvoiceStatus, type QuoteLine } from "@/lib/types";
+import type { BillingDesk } from "@/lib/integrations/invoicing-provider";
 
 function invoiceStatusLabel(status: InvoiceStatus): string {
   switch (status) {
@@ -28,15 +29,13 @@ export function InvoiceForm({
   profileId,
   returnId,
   invoice,
-  quickBooks = false,
-  quickBooksHref = null,
+  billing = null,
   canSendInvoice = false,
 }: {
   profileId: string;
   returnId: string;
   invoice: { id?: string; amountCents: number; status: InvoiceStatus; instructions: string; lines?: QuoteLine[] } | null;
-  quickBooks?: boolean;
-  quickBooksHref?: string | null;
+  billing?: BillingDesk | null;
   canSendInvoice?: boolean;
 }) {
   const lines = invoice?.lines ?? [];
@@ -82,19 +81,31 @@ export function InvoiceForm({
           Payment instructions
           <Textarea name="instructions" maxLength={1000} defaultValue={invoice?.instructions ?? ""} placeholder="How the client should pay." rows={2} />
         </label>
-        {quickBooks ? <p className="text-xs text-muted-foreground">Saving keeps a draft in QuickBooks. An owner sends the email.</p> : null}
+        {billing ? <p className="text-xs text-muted-foreground">Saving keeps a draft in {billing.label}. An owner sends it to the client.</p> : null}
         <Button type="submit" variant="outline" size="sm" className="w-fit">Save invoice</Button>
       </form>
-      {quickBooksHref ? (
-        <Button nativeButton={false} variant="outline" size="sm" className="w-fit" render={<a href={quickBooksHref} target="_blank" rel="noreferrer" />}>
-          <QuickBooksLogo title="" data-icon="inline-start" />
-          Open in QuickBooks
+      {billing?.externalUrl ? (
+        <Button nativeButton={false} variant="outline" size="sm" className="w-fit" render={<a href={billing.externalUrl} target="_blank" rel="noreferrer" />}>
+          <BillingLogo provider={billing.provider} title="" data-icon="inline-start" />
+          Open in {billing.label}
         </Button>
       ) : null}
-      {quickBooks && canSendInvoice && invoice && invoice.status !== "waived" ? (
-        <form action={approveAndSendInvoice.bind(null, profileId, returnId)}>
-          <Button type="submit" size="sm">Approve and send</Button>
-        </form>
+      {billing && canSendInvoice && invoice && invoice.status !== "waived" && invoice.status !== "paid" ? (
+        <div className="flex flex-wrap gap-2">
+          <form action={approveAndSendInvoice.bind(null, profileId, returnId, "email")}>
+            <Button type="submit" size="sm">{invoice.status === "sent" ? "Send again" : "Approve and email"}</Button>
+          </form>
+          {billing.provider === "stripe" && billing.cardLast4 ? (
+            <form action={approveAndSendInvoice.bind(null, profileId, returnId, "card")}>
+              <Button type="submit" size="sm" variant="outline">Charge card ending {billing.cardLast4}</Button>
+            </form>
+          ) : null}
+          {billing.provider === "stripe" && invoice.id ? (
+            <form action={recordInvoicePayment.bind(null, profileId, returnId, invoice.id)}>
+              <Button type="submit" size="sm" variant="outline">Record cash or check</Button>
+            </form>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

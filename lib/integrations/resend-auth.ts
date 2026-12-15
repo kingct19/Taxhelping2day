@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
-import { codeChallenge, readOauthState, redirectUri, saveOauthState, tokenPair, writeConnection } from "@/lib/integrations/oauth";
+import { codeChallenge, markReconnect, readOauthState, redirectUri, saveOauthState, tokenPair, writeConnection } from "@/lib/integrations/oauth";
 import { getIntegrations } from "@/lib/integrations/repository";
+import { providerFetch } from "@/lib/provider-fetch";
 
 const authorizeUrl = "https://api.resend.com/oauth/authorize";
 const tokenUrl = "https://api.resend.com/oauth/token";
@@ -64,7 +65,7 @@ export function resendAccess(): Promise<string> {
 
 export async function revokeResend(refreshToken: string): Promise<void> {
   if (!refreshToken) return;
-  await fetch(revokeUrl, {
+  await providerFetch(revokeUrl, {
     method: "POST",
     headers: authHeaders(),
     body: new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token" }),
@@ -83,17 +84,19 @@ async function loadResendAccess(): Promise<string> {
   if (typeof body.access_token !== "string" || typeof body.refresh_token !== "string" || !body.refresh_token) {
     if (latest?.token && latest.refresh !== used && fresh(latest.expiresAt)) return latest.token;
     const detail = typeof body.error_description === "string" ? body.error_description : "Reconnect Resend.";
+    if (body.error === "invalid_grant") await markReconnect(latest ?? connection);
     throw new Error(detail);
   }
   if (latest?.token && latest.refresh && latest.refresh !== used && fresh(latest.expiresAt)) return latest.token;
   const tokens = tokenPair(body, null);
-  await repo.writeConnection({
-    ...(latest ?? connection),
+  const base = latest ?? connection;
+  await repo.swapConnection({
+    ...base,
     token: tokens.access,
     refresh: tokens.refresh,
     expiresAt: tokens.expiresAt,
     updatedAt: new Date().toISOString(),
-  });
+  }, base.updatedAt);
   return tokens.access;
 }
 
@@ -109,7 +112,7 @@ async function exchange(form: URLSearchParams): Promise<{ access: string; refres
 }
 
 async function tokenRequest(form: URLSearchParams): Promise<TokenBody> {
-  const response = await fetch(tokenUrl, { method: "POST", headers: authHeaders(), body: form });
+  const response = await providerFetch(tokenUrl, { method: "POST", headers: authHeaders(), body: form });
   return await response.json() as TokenBody;
 }
 

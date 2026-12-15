@@ -4,6 +4,7 @@ import { useState } from "react";
 import { PaperclipIcon, SendIcon } from "lucide-react";
 import { postMessage } from "@/lib/actions";
 import { Button } from "@/components/ui/button";
+import { UploadForm } from "@/components/upload-form";
 
 const maxBytes = 15 * 1024 * 1024;
 
@@ -12,7 +13,7 @@ export function MessageComposer() {
   const [names, setNames] = useState<string[]>([]);
 
   return (
-    <form
+    <UploadForm
       action={postMessage}
       className="grid gap-2 border-t border-border pt-3"
       onSubmit={(event) => {
@@ -55,6 +56,6 @@ export function MessageComposer() {
       </div>
       {names.length > 0 ? <p className="truncate text-xs text-muted-foreground">{names.join(", ")}</p> : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-    </form>
+    </UploadForm>
   );
 }

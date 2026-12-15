@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { ChevronDownIcon, ChevronUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { saveFilingCatalog } from "@/lib/actions";
 import { filingTypeSlug, type CatalogDocument, type CatalogType, type FilingCatalog } from "@/lib/filing-catalog";
-import { documentKindLabel, documentKinds, isTaxpayerType } from "@/lib/types";
+import { documentKindLabel, documentKinds, isBuiltInFilingType } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -91,7 +91,7 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
 
   function removeType(type: CatalogType) {
     setSaved(false);
-    if (isTaxpayerType(type.id) || usedIds.includes(type.id)) {
+    if (isBuiltInFilingType(type.id) || usedIds.includes(type.id)) {
       updateType(type.id, { retired: !type.retired });
       return;
     }
@@ -221,7 +221,7 @@ export function FilingCatalogEditor({ catalog, usedIds }: { catalog: FilingCatal
                   ]}
                   onChange={(value) => updateType(selected.id, { retired: value === "retired" })}
                 />
-                {isTaxpayerType(selected.id) || usedIds.includes(selected.id) ? null : (
+                {isBuiltInFilingType(selected.id) || usedIds.includes(selected.id) ? null : (
                   <Button type="button" variant="ghost" size="icon" aria-label="Delete this filing type" onClick={() => removeType(selected)}>
                     <Trash2Icon />
                   </Button>

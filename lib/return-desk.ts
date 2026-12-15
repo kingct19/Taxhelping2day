@@ -1,6 +1,8 @@
 import { publicIntake, type ClientIntake } from "@/lib/client-intake";
 import { isFilingNeed, type FilingNeed } from "@/lib/filing-needs";
-import { isServiceLine, type ServiceLine, type TaxpayerType } from "@/lib/types";
+import { isBookkeepingTier, type BookkeepingTier } from "@/lib/fee-schedule";
+import type { DocumentOverrides, DocumentRequest } from "@/lib/season";
+import { isDocumentKind, isServiceLine, type ServiceLine, type TaxpayerType } from "@/lib/types";
 
 export type DeskCheck = { done: boolean; at: string | null };
 
@@ -39,16 +41,18 @@ export type ReturnDesk = {
   serviceSavedAt: string | null;
   serviceWork: ServiceWork;
   letterServices: ServiceLine[] | null;
+  documentOverrides: DocumentOverrides;
 };
 
 export type ServiceChoices = {
   bookkeepingMonths: number;
+  bookkeepingTier: BookkeepingTier;
   payrollForms: number;
   auditRequested: boolean;
 };
 
 export function emptyServiceChoices(): ServiceChoices {
-  return { bookkeepingMonths: 12, payrollForms: 0, auditRequested: false };
+  return { bookkeepingMonths: 12, bookkeepingTier: "basic", payrollForms: 0, auditRequested: false };
 }
 
 export const serviceWorkIds = ["bookkeeping", "payroll", "estimates", "planning", "audit"] as const;
@@ -185,6 +189,7 @@ export function emptyDesk(): ReturnDesk {
     serviceSavedAt: null,
     serviceWork: {},
     letterServices: null,
+    documentOverrides: { added: [], removed: [] },
   };
 }
 
@@ -344,7 +349,30 @@ export function parseDesk(value: unknown): ReturnDesk {
     serviceSavedAt: typeof row.serviceSavedAt === "string" ? row.serviceSavedAt.slice(0, 40) : null,
     serviceWork: serviceWork(row.serviceWork),
     letterServices: letterServices(row.letterServices),
+    documentOverrides: documentOverrides(row.documentOverrides),
   };
+}
+
+export const documentOverrideLimit = 30;
+
+function overrideRequest(value: unknown): DocumentRequest | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Partial<DocumentRequest>;
+  if (typeof row.title !== "string" || !row.title.trim() || typeof row.kind !== "string" || !isDocumentKind(row.kind)) return null;
+  return {
+    kind: row.kind,
+    title: row.title.trim().slice(0, 120),
+    detail: typeof row.detail === "string" ? row.detail.slice(0, 500) : "",
+    required: row.required === true,
+  };
+}
+
+function documentOverrides(value: unknown): DocumentOverrides {
+  if (!value || typeof value !== "object") return { added: [], removed: [] };
+  const row = value as { added?: unknown; removed?: unknown };
+  const added = Array.isArray(row.added) ? row.added.flatMap((item) => overrideRequest(item) ?? []) : [];
+  const removed = Array.isArray(row.removed) ? row.removed.filter((item): item is string => typeof item === "string").map((item) => item.slice(0, 120)) : [];
+  return { added: added.slice(0, documentOverrideLimit), removed: [...new Set(removed)].slice(0, documentOverrideLimit) };
 }
 
 function serviceWork(value: unknown): ServiceWork {
@@ -366,6 +394,7 @@ function serviceChoices(value: unknown): ServiceChoices {
   const forms = row.payrollForms;
   return {
     bookkeepingMonths: typeof months === "number" && Number.isInteger(months) && months >= 1 && months <= 12 ? months : blank.bookkeepingMonths,
+    bookkeepingTier: typeof row.bookkeepingTier === "string" && isBookkeepingTier(row.bookkeepingTier) ? row.bookkeepingTier : blank.bookkeepingTier,
     payrollForms: typeof forms === "number" && Number.isInteger(forms) && forms >= 0 && forms <= 500 ? forms : blank.payrollForms,
     auditRequested: row.auditRequested === true,
   };

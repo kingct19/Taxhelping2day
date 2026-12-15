@@ -2,7 +2,7 @@
 import NumberFlow from "@number-flow/react";
 import { AnimatePresence, animate, motion, useReducedMotion } from "motion/react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight } from "@/lib/icons";
 import { ease } from "@/lib/motion";
 

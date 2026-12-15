@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,12 +25,13 @@ import { returnFieldClass } from "@/lib/return-progress";
 
 type Person = { id: string; name: string };
 type FormAction = (data: FormData) => Promise<void>;
-type DeleteAction = () => Promise<void>;
+type FileAction = () => Promise<void>;
 
 export function RowActions({
   href,
   assignAction,
-  deleteAction,
+  closeAction,
+  reopenAction,
   teammates,
   owner,
   due,
@@ -39,7 +40,8 @@ export function RowActions({
 }: {
   href: string;
   assignAction: FormAction;
-  deleteAction: DeleteAction;
+  closeAction: FileAction;
+  reopenAction: FileAction;
   teammates: Person[];
   owner: string;
   due: string;
@@ -47,7 +49,8 @@ export function RowActions({
   closed: boolean;
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [reopening, startReopen] = useTransition();
 
   return (
     <>
@@ -61,11 +64,11 @@ export function RowActions({
             <DropdownMenuItem onClick={() => setAssignOpen(true)}>Assign</DropdownMenuItem>
             <DropdownMenuItem nativeButton={false} render={<Link href={href} />}>Open</DropdownMenuItem>
           </DropdownMenuGroup>
-          {closed ? null : (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => setDeleteOpen(true)}>Delete</DropdownMenuItem>
-            </>
+          <DropdownMenuSeparator />
+          {closed ? (
+            <DropdownMenuItem disabled={reopening} onClick={() => startReopen(() => reopenAction())}>{reopening ? "Reopening…" : "Reopen"}</DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem variant="destructive" onClick={() => setCloseOpen(true)}>Close file</DropdownMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -108,16 +111,16 @@ export function RowActions({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      <Dialog open={closeOpen} onOpenChange={setCloseOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Delete this file</DialogTitle>
-            <DialogDescription>The file is marked Canceled. It stays on the list so the firm can still open it.</DialogDescription>
+            <DialogTitle>Close this file</DialogTitle>
+            <DialogDescription>The file is marked Canceled. Nothing is deleted. It stays on the list, and you can reopen it from Actions.</DialogDescription>
           </DialogHeader>
-          <form action={deleteAction}>
+          <form action={closeAction}>
             <DialogFooter>
-              <Button type="button" size="sm" variant="outline" onClick={() => setDeleteOpen(false)}>Keep it</Button>
-              <Button type="submit" size="sm" variant="destructive">Delete</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setCloseOpen(false)}>Keep it open</Button>
+              <Button type="submit" size="sm" variant="destructive">Close file</Button>
             </DialogFooter>
           </form>
         </DialogContent>

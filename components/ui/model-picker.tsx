@@ -2,7 +2,7 @@
 import { Select } from "@base-ui/react/select";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { ChevronDown, Lock } from "@/lib/icons";
 import { ease, spring } from "@/lib/motion";
 

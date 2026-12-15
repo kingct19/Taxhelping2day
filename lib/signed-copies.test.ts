@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiesForReturn, signedCopies } from "@/lib/signed-copies";
+import { accountFolder, copiesInFolder, signedCopies } from "@/lib/signed-copies";
 import type { SignatureRecord } from "@/lib/types";
 
 const engagement: SignatureRecord = {
@@ -54,8 +54,9 @@ describe("signed copies", () => {
       action: "download",
       preview: "https://docuseal.com/preview.png",
     });
-    expect(copiesForReturn(copies, "return-2")).toEqual([]);
-    expect(copiesForReturn(copies, "return-1")).toHaveLength(2);
+    expect(copiesInFolder(copies, "return-2")).toEqual([]);
+    expect(copiesInFolder(copies, "return-1")).toHaveLength(2);
+    expect(copiesInFolder([{ ...copies[0], returnId: null }], accountFolder)).toHaveLength(1);
   });
 
   it("shows a saved signature when that form has no completed packet", () => {

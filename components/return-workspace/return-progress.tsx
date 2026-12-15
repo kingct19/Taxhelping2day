@@ -9,6 +9,7 @@ import { returnTabHref } from "@/lib/return-progress";
 import { stepMark } from "@/lib/status-tone";
 import type { Stage } from "@/lib/return-workflow";
 import type { InvoiceStatus } from "@/lib/types";
+import type { BillingDesk } from "@/lib/integrations/invoicing-provider";
 
 function activeStepId(steps: StageReadiness[], operational: Stage): string | null {
   switch (operational) {
@@ -46,18 +47,18 @@ export function ReturnProgress({
   profileId,
   returnId,
   invoice,
-  quickBooks = false,
-  quickBooksHref = null,
+  billing = null,
   canSendInvoice = false,
+  billingLocked = false,
 }: {
   steps: StageReadiness[];
   operational: Stage;
   profileId: string;
   returnId: string;
   invoice: { amountCents: number; status: InvoiceStatus; instructions: string } | null;
-  quickBooks?: boolean;
-  quickBooksHref?: string | null;
+  billing?: BillingDesk | null;
   canSendInvoice?: boolean;
+  billingLocked?: boolean;
 }) {
   if (operational === "canceled") {
     return (
@@ -99,9 +100,9 @@ export function ReturnProgress({
                   profileId={profileId}
                   returnId={returnId}
                   invoice={invoice}
-                  quickBooks={quickBooks}
-                  quickBooksHref={quickBooksHref}
+                  billing={billing}
                   canSendInvoice={canSendInvoice}
+                  locked={billingLocked}
                   trigger={<StepperTrigger type="button" className={text}>{body}</StepperTrigger>}
                 />
               ) : (

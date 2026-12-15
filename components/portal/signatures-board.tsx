@@ -6,13 +6,13 @@ import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
 import { SmartdocThumb } from "@/components/smartdocs/smartdoc-thumb";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { copiesForReturn, type DocumentPhase, type SignedCopy } from "@/lib/signed-copies";
+import { copiesInFolder, type DocumentPhase, type SignedCopy } from "@/lib/signed-copies";
 import { cn } from "@/lib/utils";
 
 export type SignedReturn = { id: string; label: string };
 
 function firstOpen(documents: SignedCopy[], returns: SignedReturn[]): string | null {
-  return returns.find((item) => copiesForReturn(documents, item.id).length > 0)?.id ?? returns[0]?.id ?? null;
+  return returns.find((item) => copiesInFolder(documents, item.id).length > 0)?.id ?? returns[0]?.id ?? null;
 }
 
 export function SignaturesBoard({ documents, returns }: { documents: SignedCopy[]; returns: SignedReturn[] }) {
@@ -23,7 +23,7 @@ export function SignaturesBoard({ documents, returns }: { documents: SignedCopy[
       <header className="grid gap-1">
         <h1 className="font-serif text-3xl">Documents</h1>
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Each return is a folder. Open a folder to sign what is waiting, and to look back at the forms you already signed.
+          Each return is a folder, and forms that cover your whole account are in the Account folder. Open a folder to sign what is waiting, and to look back at the forms you already signed.
         </p>
       </header>
       {documents.length === 0 && returns.length === 0 ? (
@@ -35,7 +35,7 @@ export function SignaturesBoard({ documents, returns }: { documents: SignedCopy[
           <h2 className="text-sm font-medium">Folders</h2>
           <ul className="grid gap-2">
             {returns.map((item) => {
-              const rows = copiesForReturn(documents, item.id);
+              const rows = copiesInFolder(documents, item.id);
               const open = openId === item.id;
               return (
                 <li key={item.id} className="overflow-hidden rounded-xl border bg-card">

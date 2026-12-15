@@ -25,14 +25,16 @@ import {
 } from "@/lib/client-home";
 import { returnDataFormReady } from "@/lib/data-wizard";
 import { emptyIntake } from "@/lib/filing-needs";
+import { clientServiceLines } from "@/lib/intake-forms";
 import { seasonFor, serviceSeasonFor } from "@/lib/season";
 import { engagementHasTaxReturn } from "@/lib/return-workflow";
 import { refreshProfileLetters } from "@/lib/docuseal";
 import { engagementLetter } from "@/lib/engagement-letter";
-import { invoicePaymentUrls } from "@/lib/integrations/sync";
+import { invoicePaymentUrls } from "@/lib/integrations/invoicing";
 import { deliveredReturn } from "@/lib/return-delivery";
 import { clerkPhotosByEmail } from "@/lib/clerk-photos";
 import { firm } from "@/lib/firm";
+import { greetingAt } from "@/lib/greeting";
 import { replyExpectation, summarizeHours } from "@/lib/office-hours";
 import { requestThreads } from "@/lib/request-thread";
 import { activityGroup, describeActivity, formatDollars, shortDateTime } from "@/lib/return-progress";
@@ -53,13 +55,14 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
   const profile = await store.getProfile(profileId);
   if (!profile) return null;
   await refreshProfileLetters(profile.id);
-  const [signatures, messages, returns, filings, authorizations, invoices, documents, catalog, officeHours] = await Promise.all([
+  const returns = await store.listTeamReturns(profile.id);
+  const ownIds = returns.map((item) => item.id);
+  const [signatures, messages, filings, authorizations, invoices, documents, catalog, officeHours] = await Promise.all([
     store.listSignatures(profile.id),
     store.listMessages(profile.id),
-    store.listTeamReturns(),
-    store.listFilings(),
-    store.listAuthorizations(),
-    store.listInvoices(),
+    store.listFilings(ownIds),
+    store.listAuthorizations(ownIds),
+    store.listInvoices(ownIds),
     store.listDocuments(profile.id),
     store.getFilingCatalog(),
     store.getOfficeHours(),
@@ -88,10 +91,10 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
           scoped,
           { answered: item.desk.intakeAnswered, needs: item.desk.filingNeeds },
           catalog,
-          { threads, filingTypeId: item.filingTypeId || item.taxpayerType },
+          { threads, filingTypeId: item.filingTypeId || item.taxpayerType, overrides: item.desk.documentOverrides },
           dataReady,
         )
-      : serviceSeasonFor(profile, signatures, scoped, threads, Boolean(item.desk.serviceSavedAt));
+      : serviceSeasonFor(profile, signatures, scoped, threads, Boolean(item.desk.serviceSavedAt), item.services, item.desk.documentOverrides);
     return {
       item,
       label: `${item.taxYear} ${name.label}`,
@@ -105,6 +108,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
     signatures,
     letter,
     poaAsked,
+    services: clientServiceLines(open),
     files: rows.map((row) => ({
       id: row.item.id,
       label: row.label,
@@ -154,14 +158,14 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
     taxReturn: primary ? engagementHasTaxReturn(primary.item.services) : true,
   });
   const first = clientFirstName(profile.name);
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const greeting = greetingAt(new Date());
   const preparerName = owner?.name || firm.representative;
   const listedActions = actions.filter((action) => !action.id.startsWith("invoice-"));
   const needsYou = listedActions.slice(0, 5);
   const moreNeeds = listedActions.length - needsYou.length;
-  const documentCount = actions.filter((action) => action.href.startsWith("/portal/documents")).length;
-  const signatureCount = actions.filter((action) => action.id === "engagement" || action.id === "bank" || action.id.startsWith("poa") || action.id.startsWith("efile-")).length;
+  const paymentCount = actions.length - listedActions.length;
+  const signatureCount = listedActions.filter((action) => action.id === "engagement" || action.id === "bank" || action.id.startsWith("poa") || action.id.startsWith("efile-")).length;
+  const documentCount = listedActions.length - signatureCount;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
@@ -219,7 +223,7 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
               key={item.id}
               amount={`$${formatDollars(item.amountCents)}`}
               title={label}
-              detail={item.instructions || (paymentUrl ? "Pay in QuickBooks. This portal does not charge a card." : "The firm emailed this invoice from QuickBooks. Pay from that email. This portal does not charge a card.")}
+              detail={item.instructions || (paymentUrl ? "Pay on the secure invoice page. This portal does not charge a card." : "The firm emailed this invoice. Pay from that email. This portal does not charge a card.")}
               href={paymentUrl}
               readOnly={readOnly}
             />
@@ -281,14 +285,14 @@ export async function PortalHome({ profileId, readOnly = false }: { profileId: s
                 <p className="mt-1 text-xs text-muted-foreground">waiting on you</p>
               </div>
               <ul className="mt-auto flex flex-col gap-3 text-sm">
-                {sentInvoices.length > 0 ? (
+                {paymentCount > 0 ? (
                   <li className="flex items-center justify-between gap-3">
                     <span className="font-medium text-amber-800 dark:text-amber-300">Payment due</span>
-                    <span className="font-medium text-amber-800 tabular-nums dark:text-amber-300">{sentInvoices.length.toLocaleString("en-US")}</span>
+                    <span className="font-medium text-amber-800 tabular-nums dark:text-amber-300">{paymentCount.toLocaleString("en-US")}</span>
                   </li>
                 ) : null}
                 <li className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Documents</span>
+                  <span className="text-muted-foreground">Forms and documents</span>
                   <span className="tabular-nums">{documentCount.toLocaleString("en-US")}</span>
                 </li>
                 <li className="flex items-center justify-between gap-3">

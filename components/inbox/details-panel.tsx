@@ -1,10 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { useSavedState } from "@/hooks/use-saved-state";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ChevronDownIcon, FileIcon, LinkIcon, SendHorizontalIcon, SparklesIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, FileIcon, LinkIcon, XIcon } from "lucide-react";
 import { PresenceAvatar } from "@/components/inbox/presence-avatar";
 import { LiniqoEmpty, liniqo } from "@/components/liniqo-empty";
 import type { InboxConversation, InboxFile, InboxPerson } from "@/components/inbox/inbox-state";
@@ -15,7 +13,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { channelLabel, copilotPrompts, initials, priorityLabel, statusLabel, teamInboxLabel } from "@/lib/inbox-view";
+import { channelLabel, initials, priorityLabel, statusLabel, teamInboxLabel } from "@/lib/inbox-view";
 import { conversationPriorities, conversationStatuses, teamInboxIds, type ConversationPatch, type ConversationPriority, type ConversationStatus } from "@/lib/types";
 
 function Attr({ label, value }: { label: string; value: string }) {
@@ -106,10 +104,7 @@ export function DetailsPanel({
   catalogTags?: string[];
   onPatch: (patch: ConversationPatch) => void;
 }) {
-  const router = useRouter();
-  const [panel, setPanel] = useSavedState<"details" | "copilot">("view:inbox-details-tab", "details", (value): value is "details" | "copilot" => value === "details" || value === "copilot");
   const [tag, setTag] = useState("");
-  const [ask, setAsk] = useState("");
   if (!conversation) return null;
 
   const assigneeItems = [
@@ -137,11 +132,6 @@ export function DetailsPanel({
   }
   const files = [...shared.values()];
 
-  function openAssistant(prompt: string) {
-    const text = `${prompt}\n\nConversation: ${conversation?.subject ?? ""}`;
-    router.push(`/assistant?prompt=${encodeURIComponent(text)}`);
-  }
-
   function addTag() {
     const next = tag.trim();
     if (!next || conversation?.tags.includes(next)) return;
@@ -151,17 +141,10 @@ export function DetailsPanel({
 
   return (
     <aside className="flex h-full w-80 shrink-0 flex-col border-l bg-sidebar">
-      <Tabs
-        value={panel}
-        onValueChange={(value) => {
-          if (value === "details" || value === "copilot") setPanel(value);
-        }}
-        className="flex min-h-0 flex-1 flex-col"
-      >
+      <Tabs value="details" className="flex min-h-0 flex-1 flex-col">
         <div className="flex h-14 shrink-0 items-center border-b px-3">
           <TabsList>
             <TabsTrigger value="details">Details</TabsTrigger>
-            <TabsTrigger value="copilot">Copilot</TabsTrigger>
           </TabsList>
         </div>
         <ScrollArea className="min-h-0 flex-1">
@@ -238,7 +221,7 @@ export function DetailsPanel({
                   addTag();
                 }}
               >
-                <Input value={tag} onChange={(event) => setTag(event.target.value)} placeholder="Add a tag" className="h-8" list="catalog-tags" />
+                <Input value={tag} onChange={(event) => setTag(event.target.value)} aria-label="Add a tag" placeholder="Add a tag" className="h-8" list="catalog-tags" />
                 <datalist id="catalog-tags">
                   {catalogTags.map((item) => (
                     <option key={item} value={item} />
@@ -295,40 +278,6 @@ export function DetailsPanel({
                 ))
               )}
             </DetailsSection>
-          </TabsContent>
-          <TabsContent value="copilot" className="m-0 flex flex-col justify-between gap-4 p-4">
-            <div className="flex flex-col items-center gap-2 py-4 text-center">
-              <span className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <SparklesIcon className="size-5" />
-              </span>
-              <div>
-                <p className="text-sm font-semibold">AI Copilot</p>
-                <p className="text-xs text-muted-foreground">Ask anything about this conversation.</p>
-              </div>
-            </div>
-            <div className="flex flex-col gap-3">
-              <div className="space-y-1.5">
-                <p className="px-1 text-xs font-medium text-muted-foreground">Suggested</p>
-                {copilotPrompts.map((prompt) => (
-                  <Button key={prompt} type="button" variant="outline" className="h-auto w-full justify-start gap-2 py-2 text-left font-normal whitespace-normal" onClick={() => openAssistant(prompt)}>
-                    <SparklesIcon className="size-4 shrink-0 text-muted-foreground" />
-                    {prompt}
-                  </Button>
-                ))}
-              </div>
-              <form
-                className="flex items-center gap-1 rounded-lg border p-1 focus-within:ring-2 focus-within:ring-ring/30"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (ask.trim()) openAssistant(ask.trim());
-                }}
-              >
-                <Input value={ask} onChange={(event) => setAsk(event.target.value)} placeholder="Ask Copilot…" className="h-8 border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent" />
-                <Button type="submit" size="icon" aria-label="Ask Copilot">
-                  <SendHorizontalIcon />
-                </Button>
-              </form>
-            </div>
           </TabsContent>
         </ScrollArea>
       </Tabs>

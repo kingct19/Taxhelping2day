@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { runTagChange } from "@/lib/automation-run";
 import { automationFromDraft, type AutomationDraft } from "@/lib/automations";
-import { requireProfile } from "@/lib/auth";
+import { requireOwnerOrAdmin, requireProfile } from "@/lib/auth";
 import { getStore } from "@/lib/store";
 
 function refresh() {
@@ -17,7 +17,7 @@ function refresh() {
 }
 
 export async function saveAutomationAction(draft: AutomationDraft): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const store = getStore();
   const existing = await store.listAutomations();
   const id = draft.id || randomUUID();
@@ -41,19 +41,19 @@ export async function saveAutomationAction(draft: AutomationDraft): Promise<{ er
 }
 
 export async function deleteAutomationAction(id: string) {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   await getStore().deleteAutomation(id);
   refresh();
 }
 
 export async function setAutomationEnabledAction(id: string, enabled: boolean) {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   await getStore().setAutomationEnabled(id, enabled);
   refresh();
 }
 
 export async function saveTagAction(name: string, id?: string): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const saved = await getStore().saveTag(name, id);
   if ("error" in saved) return { error: saved.error };
   refresh();
@@ -61,7 +61,7 @@ export async function saveTagAction(name: string, id?: string): Promise<{ error:
 }
 
 export async function deleteTagAction(id: string): Promise<{ error: string | null }> {
-  await requireProfile("staff");
+  await requireOwnerOrAdmin();
   const result = await getStore().deleteTag(id);
   if (!result.ok) return { error: result.error };
   refresh();
@@ -71,7 +71,7 @@ export async function deleteTagAction(id: string): Promise<{ error: string | nul
 export async function createReturnTagAction(returnId: string, name: string): Promise<{ error: string | null }> {
   await requireProfile("staff");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  const item = await store.getReturn(returnId);
   if (!item) return { error: "Return not found." };
   const tag = await store.ensureTag(name);
   if (!tag) return { error: "Use a tag name of 40 characters or fewer." };
@@ -86,7 +86,7 @@ export async function createReturnTagAction(returnId: string, name: string): Pro
 export async function addReturnTagAction(returnId: string, tagId: string): Promise<{ error: string | null }> {
   await requireProfile("staff");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  const item = await store.getReturn(returnId);
   if (!item) return { error: "Return not found." };
   const saved = await store.addReturnTag(returnId, tagId);
   if ("error" in saved) return { error: saved.error };
@@ -99,7 +99,7 @@ export async function addReturnTagAction(returnId: string, tagId: string): Promi
 export async function removeReturnTagAction(returnId: string, tagId: string): Promise<{ error: string | null }> {
   await requireProfile("staff");
   const store = getStore();
-  const item = (await store.listTeamReturns()).find((row) => row.id === returnId);
+  const item = await store.getReturn(returnId);
   if (!item) return { error: "Return not found." };
   const removed = await store.removeReturnTag(returnId, tagId);
   if (removed) await runTagChange(returnId, tagId, "removed", new Date().toISOString());

@@ -1,4 +1,5 @@
 import { signingPhase } from "@/components/letter-trail";
+import type { Household } from "@/lib/client-intake";
 import { bothPartyDocuments, documentApplies } from "@/lib/practice-smartdocs";
 import type { PacketSigner } from "@/lib/smartdoc-prefill";
 
@@ -54,11 +55,12 @@ export function intakeFormRows(input: {
   dataHref: string;
   taxpayerType: string;
   spouseName: string;
+  intake?: Household["intake"];
   packets: IntakePacket[];
   previewForKind?: (kind: string) => string | null;
   serviceOnly?: boolean;
 }): IntakeFormRow[] {
-  const client = { taxpayerType: input.taxpayerType, spouseName: input.spouseName };
+  const client = { taxpayerType: input.taxpayerType, spouseName: input.spouseName, intake: input.intake };
   const previewFor = input.previewForKind ?? (() => null);
   const data: IntakeFormRow = {
     id: "data",
@@ -83,7 +85,9 @@ export function intakeFormRows(input: {
       return blank({
         id: document.kind,
         title: document.name,
-        detail: "The firm sends this form for this return.",
+        detail: input.dataReady
+          ? "The firm is preparing this form. You'll get an email when it's ready to sign."
+          : "Finish the data form first. The firm sends this form after that, and you'll get an email when it's ready to sign.",
         phase: "needed" as const,
         href: null,
         external: false,
@@ -96,15 +100,15 @@ export function intakeFormRows(input: {
     const sentAt = packet.signer?.sentAt || packet.sentAt;
     const openedAt = packet.signer?.openedAt ?? null;
     const signedAt = packet.signer?.completedAt ?? null;
-    const href = phase === "signed" || phase === "declined" ? null : signHref(packet.signUrl);
-    const detail = phase === "declined" ? "Ask the firm to send another copy." : phase === "signed" ? "Signed for this return." : "Review it, then sign.";
+    const href = phase === "declined" ? "/portal/messages" : phase === "signed" ? null : signHref(packet.signUrl);
+    const detail = phase === "declined" ? "You declined this form. Message the firm to talk it through or get another copy." : phase === "signed" ? "Signed for this return." : "Review it, then sign.";
     return blank({
       id: packet.id,
       title: document.name,
       detail,
       phase,
       href,
-      external: Boolean(href),
+      external: Boolean(href) && phase !== "declined",
       sentAt,
       openedAt,
       signedAt,

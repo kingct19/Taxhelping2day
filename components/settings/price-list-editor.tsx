@@ -52,9 +52,10 @@ const sections: { id: ServiceCardId | "other"; groups: RateGroup[] }[] = [
   {
     id: "bookkeeping",
     groups: [{
+      note: "Full service is quoted for each client.",
       rows: [
-        { key: "bookkeepingLow", label: "Each month, low" },
-        { key: "bookkeepingHigh", label: "Each month, high" },
+        { key: "bookkeepingBasic", label: "Basic", hint: "Each month" },
+        { key: "bookkeepingMid", label: "Mid", hint: "Each month" },
       ],
     }],
   },
@@ -78,11 +79,18 @@ const sections: { id: ServiceCardId | "other"; groups: RateGroup[] }[] = [
   },
   {
     id: "audit",
-    groups: [{ rows: [{ key: "auditHourly", label: "Each hour, billed after the work" }] }],
+    groups: [{ note: "Included with returns the firm prepares.", rows: [{ key: "auditHourly", label: "Each hour", hint: "Court appearances and travel only" }] }],
   },
   {
     id: "other",
     groups: [{
+      title: "Engagement fee",
+      note: "Charged when a client signs up and credited to their first service invoice.",
+      rows: [
+        { key: "engagementFee", label: "Engagement fee" },
+        { key: "cancellationCharge", label: "Kept on cancellation", hint: "The rest is refunded if the client cancels before the first invoice" },
+      ],
+    }, {
       title: "Other charges",
       rows: [
         { key: "lateFee", label: "Late fee", hint: "After 30 days" },

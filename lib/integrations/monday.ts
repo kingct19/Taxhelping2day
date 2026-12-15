@@ -1,6 +1,7 @@
 import { readMondayConfig, type MondayConfig } from "@/lib/integrations/config";
 import { appConfigured, codeChallenge, codeVerifier, currentAccess, readOauthState, redirectUri, saveOauthState, tokenPair, writeConnection } from "@/lib/integrations/oauth";
 import { getIntegrations, type StoredConnection } from "@/lib/integrations/repository";
+import { providerFetch } from "@/lib/provider-fetch";
 
 const scopes = "me:read boards:read boards:write";
 
@@ -27,7 +28,7 @@ export async function mondayAuthorizeUrl(origin: string): Promise<string> {
 
 export async function finishMonday(origin: string, code: string, state: string): Promise<void> {
   const verifier = await readOauthState(state, "monday");
-  const response = await fetch("https://auth.monday.com/oauth_ms/oauth/token", {
+  const response = await providerFetch("https://auth.monday.com/oauth_ms/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -138,7 +139,7 @@ export async function saveMondayConfig(config: MondayConfig): Promise<void> {
 
 async function mondayQuery<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
   const session = await currentAccess("monday", refreshMonday);
-  const response = await fetch("https://api.monday.com/v2", {
+  const response = await providerFetch("https://api.monday.com/v2", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${session.access}`,
@@ -154,7 +155,7 @@ async function mondayQuery<T>(query: string, variables?: Record<string, unknown>
 }
 
 async function refreshMonday(refreshToken: string): Promise<{ access: string; refresh: string; expiresAt: string }> {
-  const response = await fetch("https://auth.monday.com/oauth_ms/oauth/token", {
+  const response = await providerFetch("https://auth.monday.com/oauth_ms/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -165,5 +166,5 @@ async function refreshMonday(refreshToken: string): Promise<{ access: string; re
     }),
   });
   const body = await response.json() as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; error_description?: unknown };
-  return tokenPair(body, null);
+  return tokenPair(body, refreshToken);
 }

@@ -42,7 +42,9 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { emptySecrets, mergeSecrets, publicIntake, sealIntake, secretsFromUnknown, type IntakeSecrets } from "@/lib/client-intake";
 import { decryptText, encryptText, hashToken, last4 } from "@/lib/crypto";
 import { staffEmails } from "@/lib/firm";
-import { applyTeammateUpdate, startingRank, type StaffRank, type StaffStatus } from "@/lib/teammates";
+import { noStaffAccess, parseStaffAccess, readableStaffAccess, type StaffAccess } from "@/lib/access";
+import { applyTeammateUpdate, isStaffRank, startingRank, type StaffRank, type StaffStatus } from "@/lib/teammates";
+import { reportError } from "@/lib/monitoring";
 import { normalizeRequestBlock, normalizeRequestState } from "@/lib/request-thread";
 import type {
   Conversation,
@@ -71,13 +73,21 @@ import type {
 } from "@/lib/types";
 import { defaultFilingCatalog, parseFilingCatalog, type FilingCatalog } from "@/lib/filing-catalog";
 import { defaultOfficeHours, parseOfficeHours, type OfficeHours } from "@/lib/office-hours";
+import { defaultSavedReplies, parseSavedReplies, type SavedReply } from "@/lib/saved-replies";
 import { parseNotificationPrefs, type NotificationMail, type NotificationMailChannel, type NotificationMailStatus, type NotificationPrefs } from "@/lib/notification-prefs";
 import { defaultSignInMethods, parseSignInMethods, readableSignInMethods, signInMethodsError, type SignInMethods } from "@/lib/sign-in-methods";
 import { normalizeFiling, orderedFilingTypes, parseQuoteLines, taskKinds } from "@/lib/types";
 
 type StoredProfile = Profile & { taxIdEncrypted: string | null; intakeSecrets?: IntakeSecrets };
 
-type StoredDocument = DocumentRecord & { storagePath: string };
+type ReturnScope = string | string[];
+
+function inScope(returnId: string, scope: ReturnScope | undefined): boolean {
+  if (Array.isArray(scope)) return scope.includes(returnId);
+  return !scope || returnId === scope;
+}
+
+type StoredDocument = DocumentRecord & { storagePath: string; deletedAt?: string | null };
 type StoredSignature = SignatureRecord & { storagePath: string };
 
 type MagicToken = {
@@ -103,7 +113,9 @@ type Database = {
   invoices: Invoice[];
   filingCatalog?: FilingCatalog;
   officeHours?: OfficeHours;
+  savedReplies?: SavedReply[];
   signInMethods?: SignInMethods;
+  staffAccessDefaults?: StaffAccess;
   notificationPrefs?: Record<string, NotificationPrefs>;
   notificationMail?: NotificationMail[];
   tags: FirmTag[];
@@ -132,14 +144,15 @@ export type FirmSignatureAudit = {
 
 export type Store = {
   listRequestStates(): Promise<Pick<Message, "id" | "profileId" | "returnId" | "previousId" | "requestState" | "requestBlock" | "body">[]>;
-  listFilings(returnId?: string): Promise<FilingRecord[]>;
+  listFilings(returnId?: ReturnScope): Promise<FilingRecord[]>;
   saveFiling(input: Omit<FilingRecord, "id" | "updatedAt">): Promise<FilingRecord>;
-  listAuthorizations(returnId?: string): Promise<EfileAuthorization[]>;
+  listAuthorizations(returnId?: ReturnScope): Promise<EfileAuthorization[]>;
   saveAuthorization(input: Omit<EfileAuthorization, "id">): Promise<EfileAuthorization>;
-  listInvoices(returnId?: string): Promise<Invoice[]>;
+  listInvoices(returnId?: ReturnScope): Promise<Invoice[]>;
   saveInvoice(input: Omit<Invoice, "id" | "updatedAt" | "lines"> & { id?: string; lines?: Invoice["lines"]; create?: boolean }): Promise<Invoice>;
   bumpReturnVersion(id: string): Promise<number | null>;
-  listTeamReturns(): Promise<TeamReturn[]>;
+  listTeamReturns(profileId?: string): Promise<TeamReturn[]>;
+  getReturn(id: string): Promise<TeamReturn | null>;
   updateWorkflow(id: string, workflow: Workflow & { taxpayerType?: TaxpayerType; filingTypeId?: string }): Promise<boolean>;
   listReturns(profileId: string): Promise<TaxReturn[]>;
   createReturn(input: Omit<TaxReturn, "id" | "returnVersion"> & { source?: LeadSource; services?: ServiceLine[] }): Promise<void>;
@@ -147,11 +160,16 @@ export type Store = {
   saveFilingCatalog(catalog: FilingCatalog): Promise<void>;
   getOfficeHours(): Promise<{ saved: boolean; hours: OfficeHours }>;
   saveOfficeHours(hours: OfficeHours): Promise<void>;
+  getSavedReplies(): Promise<SavedReply[]>;
+  saveSavedReplies(replies: SavedReply[]): Promise<void>;
   getAssignments(): Promise<PracticeAssignments>;
   saveAssignments(assignments: PracticeAssignments): Promise<void>;
   recordFirmSignature(input: Omit<FirmSignatureAudit, "id">, png: Buffer): Promise<void>;
   getSignInMethods(): Promise<SignInMethods>;
   saveSignInMethods(methods: SignInMethods): Promise<void>;
+  getDefaultStaffAccess(): Promise<StaffAccess>;
+  saveDefaultStaffAccess(access: StaffAccess): Promise<void>;
+  updateStaffAccess(id: string, access: StaffAccess): Promise<Profile | null>;
   ensureStaff(): Promise<void>;
   getProfileByEmail(email: string): Promise<Profile | null>;
   getProfile(id: string): Promise<Profile | null>;
@@ -179,6 +197,8 @@ export type Store = {
     bytes: Buffer;
   }): Promise<DocumentRecord>;
   readDocument(id: string): Promise<{ record: DocumentRecord; bytes: Buffer } | null>;
+  stageUpload(ownerId: string): Promise<{ path: string; url: string } | null>;
+  takeStagedUpload(path: string): Promise<Buffer | null>;
   listSignatures(profileId: string): Promise<SignatureRecord[]>;
   addSignature(input: {
     profileId: string;
@@ -226,6 +246,8 @@ export type Store = {
   createStaff(input: { email: string; name: string; staffRank?: StaffRank }): Promise<Profile | null>;
   updateTeammate(id: string, patch: { name: string; staffRank: StaffRank; staffStatus: StaffStatus }): Promise<Profile | null>;
   setFileFlags(id: string, flags: { starred?: boolean; snoozedUntil?: string | null }): Promise<Profile | null>;
+  setProfileArchived(id: string, archived: boolean): Promise<Profile | null>;
+  deleteDocument(id: string): Promise<DocumentRecord | null>;
   listTags(): Promise<FirmTag[]>;
   saveTag(name: string, id?: string): Promise<{ tag: FirmTag } | { error: string }>;
   ensureTag(name: string): Promise<FirmTag | null>;
@@ -287,7 +309,9 @@ function readDb(raw: string): Database {
     filingCatalog: parsed.filingCatalog ? parseFilingCatalog(parsed.filingCatalog) : defaultFilingCatalog(),
     ...readAutomationTables(parsed),
     officeHours: parseOfficeHours(parsed.officeHours) ?? undefined,
+    savedReplies: parseSavedReplies(parsed.savedReplies) ?? undefined,
     signInMethods: parseSignInMethods(parsed.signInMethods) ?? undefined,
+    staffAccessDefaults: parseStaffAccess(parsed.staffAccessDefaults) ?? undefined,
     notificationPrefs: parsed.notificationPrefs ?? {},
     notificationMail: parsed.notificationMail ?? [],
     smartdocAutomationSeeded: parsed.smartdocAutomationSeeded === true,
@@ -380,8 +404,10 @@ function publicProfile(profile: StoredProfile): Profile {
     snoozedUntil: profile.snoozedUntil ?? null,
     avatarPath: profile.avatarPath ?? null,
     portalAcceptedAt: profile.portalAcceptedAt ?? null,
+    archivedAt: profile.archivedAt ?? null,
     staffRank: profile.staffRank ?? startingRank(profile.email),
     staffStatus: profile.staffStatus ?? "active",
+    staffAccess: profile.role === "staff" ? readableStaffAccess(profile.staffAccess) : undefined,
   };
 }
 
@@ -666,7 +692,8 @@ const localStore: Store = {
   async listDocuments(profileId) {
     return withDb(false, (db) =>
       db.documents
-        .filter((item) => item.profileId === profileId)
+        .filter((item) => item.profileId === profileId && !item.deletedAt)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
         .map((item) => publicDocument(item)),
     );
   },
@@ -692,13 +719,19 @@ const localStore: Store = {
   },
   async readDocument(id) {
     return withDb(false, async (db) => {
-      const record = db.documents.find((item) => item.id === id);
+      const record = db.documents.find((item) => item.id === id && !item.deletedAt);
       if (!record) {
         return null;
       }
       const bytes = await readFile(record.storagePath);
       return { record: publicDocument(record), bytes };
     });
+  },
+  async stageUpload() {
+    return null;
+  },
+  async takeStagedUpload() {
+    return null;
   },
   async listSignatures(profileId) {
     return withDb(false, (db) =>
@@ -825,7 +858,7 @@ const localStore: Store = {
     return publicMessage(message);
   },
   async listFilings(returnId) {
-    return withDb(false, (db) => db.filings.filter((item) => !returnId || item.returnId === returnId).map((item) => normalizeFiling(item)));
+    return withDb(false, (db) => db.filings.filter((item) => inScope(item.returnId, returnId)).map((item) => normalizeFiling(item)));
   },
   async saveFiling(input) {
     const region = input.jurisdiction === "federal" ? "" : input.region.trim().toUpperCase();
@@ -841,7 +874,7 @@ const localStore: Store = {
     });
   },
   async listAuthorizations(returnId) {
-    return withDb(false, (db) => db.authorizations.filter((item) => !returnId || item.returnId === returnId));
+    return withDb(false, (db) => db.authorizations.filter((item) => inScope(item.returnId, returnId)));
   },
   async saveAuthorization(input) {
     return withDb(true, (db) => {
@@ -854,7 +887,7 @@ const localStore: Store = {
   },
   async listInvoices(returnId) {
     return withDb(false, (db) => db.invoices
-      .filter((item) => !returnId || item.returnId === returnId)
+      .filter((item) => inScope(item.returnId, returnId))
       .map((item) => ({ ...item, lines: parseQuoteLines(item.lines) })));
   },
   async saveInvoice(input) {
@@ -904,8 +937,14 @@ const localStore: Store = {
       return [{ id: row.id, profileId: row.profileId, returnId: row.returnId ?? null, previousId: row.previousId ?? null, requestState, requestBlock: normalizeRequestBlock(row.requestBlock), body: row.body }];
     }));
   },
-  async listTeamReturns() {
-    return withDb(false, (db) => db.returns.map((item) => ({ ...item, ...asWorkflow(item), returnVersion: item.returnVersion ?? 1 })));
+  async listTeamReturns(profileId) {
+    return withDb(false, (db) => db.returns.filter((item) => !profileId || item.profileId === profileId).map((item) => ({ ...item, ...asWorkflow(item), returnVersion: item.returnVersion ?? 1 })));
+  },
+  async getReturn(id) {
+    return withDb(false, (db) => {
+      const item = db.returns.find((row) => row.id === id);
+      return item ? { ...item, ...asWorkflow(item), returnVersion: item.returnVersion ?? 1 } : null;
+    });
   },
   async updateWorkflow(id, workflow) {
     return withDb(true, db => {
@@ -969,6 +1008,16 @@ const localStore: Store = {
       db.officeHours = parsed;
     });
   },
+  async getSavedReplies() {
+    return withDb(false, (db) => db.savedReplies ?? defaultSavedReplies());
+  },
+  async saveSavedReplies(replies) {
+    const parsed = parseSavedReplies(replies);
+    if (!parsed) throw new Error("Could not read those replies.");
+    await withDb(true, (db) => {
+      db.savedReplies = parsed;
+    });
+  },
   async getAssignments() {
     return withDb(false, (db) => readableAssignments(db.assignments));
   },
@@ -998,6 +1047,26 @@ const localStore: Store = {
     if (!parsed || signInMethodsError(parsed)) throw new Error("Turn on at least one way to sign in.");
     await withDb(true, (db) => {
       db.signInMethods = parsed;
+    });
+  },
+  async getDefaultStaffAccess() {
+    return withDb(false, (db) => readableStaffAccess(db.staffAccessDefaults));
+  },
+  async saveDefaultStaffAccess(access) {
+    const parsed = parseStaffAccess(access);
+    if (!parsed) throw new Error("Those access settings could not be read.");
+    await withDb(true, (db) => {
+      db.staffAccessDefaults = parsed;
+    });
+  },
+  async updateStaffAccess(id, access) {
+    const parsed = parseStaffAccess(access);
+    if (!parsed) throw new Error("Those access settings could not be read.");
+    return withDb(true, (db) => {
+      const profile = db.profiles.find((item) => item.id === id);
+      if (!profile || profile.role !== "staff") return null;
+      profile.staffAccess = parsed;
+      return publicProfile(profile);
     });
   },
   async listTasks() {
@@ -1046,6 +1115,7 @@ const localStore: Store = {
       }
       const profile = blankProfile(value, "staff", name);
       profile.staffRank = staffRank;
+      profile.staffAccess = readableStaffAccess(db.staffAccessDefaults);
       db.profiles.push(profile);
       return publicProfile(profile);
     });
@@ -1094,6 +1164,25 @@ const localStore: Store = {
       if (flags.snoozedUntil !== undefined) profile.snoozedUntil = flags.snoozedUntil;
       return publicProfile(profile);
     });
+  },
+  async setProfileArchived(id, archived) {
+    return withDb(true, (db) => {
+      const profile = db.profiles.find((item) => item.id === id);
+      if (!profile) return null;
+      profile.archivedAt = archived ? new Date().toISOString() : null;
+      return publicProfile(profile);
+    });
+  },
+  async deleteDocument(id) {
+    const removed = await withDb(true, (db) => {
+      const record = db.documents.find((item) => item.id === id && !item.deletedAt);
+      if (!record) return null;
+      record.deletedAt = new Date().toISOString();
+      return record;
+    });
+    if (!removed) return null;
+    await rm(removed.storagePath, { force: true });
+    return publicDocument(removed);
   },
   async listTags() {
     return withDb(false, localListTags);
@@ -1240,8 +1329,10 @@ type ProfileRow = {
   intake?: unknown;
   avatar_path?: string | null;
   portal_accepted_at?: string | null;
+  archived_at?: string | null;
   staff_rank?: StaffRank | null;
   staff_status?: StaffStatus | null;
+  staff_access?: unknown;
   created_at: string;
 };
 
@@ -1267,9 +1358,25 @@ function fromRow(row: ProfileRow): Profile {
     snoozedUntil: row.snoozed_until ?? null,
     avatarPath: row.avatar_path ?? null,
     portalAcceptedAt: row.portal_accepted_at ?? null,
-    staffRank: row.staff_rank === "owner" || row.staff_rank === "staff" ? row.staff_rank : startingRank(row.email),
+    archivedAt: row.archived_at ?? null,
+    staffRank: row.staff_rank && isStaffRank(row.staff_rank) ? row.staff_rank : startingRank(row.email),
     staffStatus: row.staff_status === "inactive" ? "inactive" : "active",
+    staffAccess: row.role === "staff" ? readableStaffAccess(row.staff_access) : undefined,
   };
+}
+
+const teamReturnColumns = "id, profileId:profile_id, taxYear:tax_year, entity, taxpayerType:taxpayer_type, filingTypeId:filing_type_id, stage, owner:owner_id, due:due_date, nextAction:next_action, waitingOn:waiting_on, source, services, reviewerId:reviewer_id, reviewedAt:reviewed_at, deliveredAt:delivered_at, archivedAt:archived_at, returnVersion:return_version, revision, desk, stageEnteredAt:stage_entered_at";
+
+export async function selectAll<Row>(
+  page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>,
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await page(offset, offset + 999);
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as Row[]));
+    if ((data ?? []).length < 1000) return rows;
+  }
 }
 
 function supabaseStore(client: SupabaseClient): Store {
@@ -1303,11 +1410,8 @@ function supabaseStore(client: SupabaseClient): Store {
       return encrypted ? decryptText(encrypted) : null;
     },
     async listProfiles() {
-      const { data, error } = await client.from("profiles").select("*").order("created_at");
-      if (error) {
-        throw new Error(error.message);
-      }
-      return (data as ProfileRow[]).map(fromRow);
+      const rows = await selectAll<ProfileRow>((from, to) => client.from("profiles").select("*").order("created_at").order("id").range(from, to));
+      return rows.map(fromRow);
     },
     async createClient({ email, name }) {
       const existing = await this.getProfileByEmail(email);
@@ -1326,7 +1430,23 @@ function supabaseStore(client: SupabaseClient): Store {
       if (error) {
         throw new Error(error.message);
       }
-      return fromRow(data as ProfileRow);
+      const profile = fromRow(data as ProfileRow);
+      const tasks = await client.from("tasks").upsert(
+        taskKinds.map((kind) => ({ profile_id: profile.id, kind, status: "open", note: "" })),
+        { onConflict: "profile_id,kind", ignoreDuplicates: true },
+      );
+      if (tasks.error) throw new Error(tasks.error.message);
+      const conversation = await client.from("conversations").insert({
+        profile_id: profile.id,
+        subject: profile.name || profile.email,
+        channel: "chat",
+        status: "open",
+        priority: "none",
+        starred: false,
+        suggestions: defaultSuggestions,
+      });
+      if (conversation.error) throw new Error(conversation.error.message);
+      return profile;
     },
     async updateProfile(id, patch) {
       const update: Record<string, unknown> = {
@@ -1444,20 +1564,23 @@ function supabaseStore(client: SupabaseClient): Store {
       return raw;
     },
     async consumeToken(raw) {
-      const { data } = await client.from("magic_tokens").select("*").eq("token_hash", hashToken(raw)).maybeSingle();
-      const token = data as { id: string; profile_id: string; expires_at: string; used_at: string | null } | null;
-      if (!token || token.used_at || new Date(token.expires_at).getTime() < Date.now()) {
-        return null;
-      }
-      await client.from("magic_tokens").update({ used_at: new Date().toISOString() }).eq("id", token.id);
-      return this.getProfile(token.profile_id);
+      const now = new Date().toISOString();
+      const { data, error } = await client
+        .from("magic_tokens")
+        .update({ used_at: now })
+        .eq("token_hash", hashToken(raw))
+        .is("used_at", null)
+        .gt("expires_at", now)
+        .select("profile_id")
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      const token = data as { profile_id: string } | null;
+      return token ? this.getProfile(token.profile_id) : null;
     },
     async listDocuments(profileId) {
-      const { data, error } = await client.from("documents").select("*").eq("profile_id", profileId);
-      if (error) {
-        throw new Error(error.message);
-      }
-      return (data as Array<Record<string, string | null>>).map((row) => documentFromRow(row));
+      const rows = await selectAll<Record<string, string | null>>((from, to) =>
+        client.from("documents").select("*").eq("profile_id", profileId).is("deleted_at", null).order("created_at").order("id").range(from, to));
+      return rows.map((row) => documentFromRow(row));
     },
     async addDocument(input) {
       const id = randomUUID();
@@ -1487,8 +1610,21 @@ function supabaseStore(client: SupabaseClient): Store {
       }
       return documentFromRow(data as Record<string, string | null>);
     },
+    async stageUpload(ownerId) {
+      const path = `staging/${ownerId}/${randomUUID()}`;
+      const { data, error } = await client.storage.from(bucket).createSignedUploadUrl(path);
+      if (error || !data) throw new Error(error?.message ?? "Could not prepare the upload.");
+      return { path, url: data.signedUrl };
+    },
+    async takeStagedUpload(path) {
+      const file = await client.storage.from(bucket).download(path);
+      if (file.error || !file.data) return null;
+      const bytes = Buffer.from(await file.data.arrayBuffer());
+      await client.storage.from(bucket).remove([path]);
+      return bytes;
+    },
     async readDocument(id) {
-      const { data } = await client.from("documents").select("*").eq("id", id).maybeSingle();
+      const { data } = await client.from("documents").select("*").eq("id", id).is("deleted_at", null).maybeSingle();
       if (!data) {
         return null;
       }
@@ -1574,44 +1710,16 @@ function supabaseStore(client: SupabaseClient): Store {
       };
     },
     async listMessages(profileId) {
-      const inbox = await this.listInbox();
-      return inbox.messages.filter((item) => item.profileId === profileId);
+      const rows = await selectAll<Record<string, unknown>>((from, to) =>
+        client.from("messages").select("*").eq("profile_id", profileId).order("created_at").order("id").range(from, to));
+      return rows.map(messageFromSupabase);
     },
     async listInbox() {
-      const profiles = await this.listProfiles();
-      const { data, error } = await client.from("conversations").select("*");
-      if (error) throw new Error(error.message);
-      let conversations = ((data ?? []) as Record<string, unknown>[]).map(conversationFromSupabase);
-      const missing = profiles.filter((profile) => profile.role === "client" && !conversations.some((item) => item.profileId === profile.id));
-      if (missing.length > 0) {
-        const inserted = await client
-          .from("conversations")
-          .insert(missing.map((profile) => ({
-            profile_id: profile.id,
-            subject: profile.name || profile.email,
-            channel: "chat",
-            status: profile.snoozedUntil && new Date(profile.snoozedUntil).getTime() > Date.now() ? "snoozed" : "open",
-            priority: "none",
-            starred: profile.starred,
-            suggestions: defaultSuggestions,
-          })))
-          .select("*");
-        if (inserted.error) throw new Error(inserted.error.message);
-        const created = ((inserted.data ?? []) as Record<string, unknown>[]).map(conversationFromSupabase);
-        conversations = [...conversations, ...created];
-        for (const conversation of created) {
-          const linked = await client.from("messages").update({ conversation_id: conversation.id }).eq("profile_id", conversation.profileId).is("conversation_id", null);
-          if (linked.error) throw new Error(linked.error.message);
-        }
-      }
-      const messages: Message[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const page = await client.from("messages").select("*").order("created_at").range(offset, offset + 499);
-        if (page.error) throw new Error(page.error.message);
-        messages.push(...((page.data ?? []) as Record<string, unknown>[]).map(messageFromSupabase));
-        if ((page.data ?? []).length < 500) break;
-      }
-      return { conversations, messages };
+      const [conversations, messages] = await Promise.all([
+        selectAll<Record<string, unknown>>((from, to) => client.from("conversations").select("*").order("id").range(from, to)),
+        selectAll<Record<string, unknown>>((from, to) => client.from("messages").select("*").order("created_at").order("id").range(from, to)),
+      ]);
+      return { conversations: conversations.map(conversationFromSupabase), messages: messages.map(messageFromSupabase) };
     },
     async getConversation(id) {
       const { data, error } = await client.from("conversations").select("*").eq("id", id).maybeSingle();
@@ -1702,15 +1810,21 @@ function supabaseStore(client: SupabaseClient): Store {
         .select("*")
         .single();
       if (error) {
+        if (error.code === "23505" && input.previousId) throw new Error("This request already changed. Refresh to see the latest status.");
         throw new Error(error.message);
       }
       const now = new Date().toISOString();
       if (input.authorRole === "client" && input.kind === "message") {
-        const current = await client.from("conversations").select("unread_count").eq("id", conversationId).maybeSingle();
-        if (current.error) throw new Error(current.error.message);
-        const unread = Number((current.data as { unread_count?: number } | null)?.unread_count ?? 0) + 1;
-        const bumped = await client.from("conversations").update({ unread_count: unread, updated_at: now }).eq("id", conversationId);
-        if (bumped.error) throw new Error(bumped.error.message);
+        const bumped = await client.rpc("bump_conversation_unread", { conversation: conversationId, at: now });
+        if (bumped.error?.code === "PGRST202") {
+          const current = await client.from("conversations").select("unread_count").eq("id", conversationId).maybeSingle();
+          if (current.error) throw new Error(current.error.message);
+          const unread = Number((current.data as { unread_count?: number } | null)?.unread_count ?? 0) + 1;
+          const fallback = await client.from("conversations").update({ unread_count: unread, updated_at: now }).eq("id", conversationId);
+          if (fallback.error) throw new Error(fallback.error.message);
+        } else if (bumped.error) {
+          throw new Error(bumped.error.message);
+        }
       } else {
         const touched = await client.from("conversations").update({ updated_at: now }).eq("id", conversationId);
         if (touched.error) throw new Error(touched.error.message);
@@ -1768,12 +1882,13 @@ function supabaseStore(client: SupabaseClient): Store {
       }
     },
     async listFilings(returnId) {
+      if (Array.isArray(returnId) && returnId.length === 0) return [];
       const rows: FilingRecord[] = [];
       for (let offset = 0; ; offset += 500) {
         let query = client.from("filing_ledgers")
           .select("id, returnId:return_id, jurisdiction, region, status, note, rejectionCode:rejection_code, rejectionOwner:rejection_owner, updatedAt:updated_at")
           .order("id").range(offset, offset + 499);
-        if (returnId) query = query.eq("return_id", returnId);
+        query = Array.isArray(returnId) ? query.in("return_id", returnId) : returnId ? query.eq("return_id", returnId) : query;
         const { data, error } = await query;
         if (error) throw new Error(error.message);
         rows.push(...(data as FilingRecord[]).map((row) => normalizeFiling(row)));
@@ -1793,12 +1908,13 @@ function supabaseStore(client: SupabaseClient): Store {
       return normalizeFiling(data as FilingRecord);
     },
     async listAuthorizations(returnId) {
+      if (Array.isArray(returnId) && returnId.length === 0) return [];
       const rows: EfileAuthorization[] = [];
       for (let offset = 0; ; offset += 500) {
         let query = client.from("efile_authorizations")
           .select("id, returnId:return_id, signer, returnVersion:return_version, method, status, signedAt:signed_at, evidence")
           .order("id").range(offset, offset + 499);
-        if (returnId) query = query.eq("return_id", returnId);
+        query = Array.isArray(returnId) ? query.in("return_id", returnId) : returnId ? query.eq("return_id", returnId) : query;
         const { data, error } = await query;
         if (error) throw new Error(error.message);
         rows.push(...(data as EfileAuthorization[]));
@@ -1814,12 +1930,13 @@ function supabaseStore(client: SupabaseClient): Store {
       return data as EfileAuthorization;
     },
     async listInvoices(returnId) {
+      if (Array.isArray(returnId) && returnId.length === 0) return [];
       const rows: Invoice[] = [];
       for (let offset = 0; ; offset += 500) {
         let query = client.from("invoices")
           .select("id, returnId:return_id, amountCents:amount_cents, status, instructions, lines, updatedAt:updated_at")
           .order("id").range(offset, offset + 499);
-        if (returnId) query = query.eq("return_id", returnId);
+        query = Array.isArray(returnId) ? query.in("return_id", returnId) : returnId ? query.eq("return_id", returnId) : query;
         const { data, error } = await query;
         if (error) throw new Error(error.message);
         rows.push(...(data as Invoice[]).map((item) => ({ ...item, lines: parseQuoteLines(item.lines) })));
@@ -1859,16 +1976,23 @@ function supabaseStore(client: SupabaseClient): Store {
       if (updated.error) throw new Error(updated.error.message);
       return updated.data.length === 1 ? returnVersion : null;
     },
-    async listTeamReturns() {
+    async listTeamReturns(profileId) {
       const rows: TeamReturn[] = [];
       for (let start = 0; ; start += 500) {
-        const { data, error } = await client.from("tax_returns")
-          .select("id, profileId:profile_id, taxYear:tax_year, entity, taxpayerType:taxpayer_type, filingTypeId:filing_type_id, stage, owner:owner_id, due:due_date, nextAction:next_action, waitingOn:waiting_on, source, services, reviewerId:reviewer_id, reviewedAt:reviewed_at, deliveredAt:delivered_at, archivedAt:archived_at, returnVersion:return_version, revision, desk, stageEnteredAt:stage_entered_at")
-          .order("id").range(start, start + 499);
+        let query = client.from("tax_returns").select(teamReturnColumns);
+        if (profileId) query = query.eq("profile_id", profileId);
+        const { data, error } = await query.order("id").range(start, start + 499);
         if (error) throw new Error(error.message);
-        rows.push(...(data as TeamReturn[]).map((item) => ({ ...item, ...asWorkflow(item), returnVersion: item.returnVersion ?? 1 })));
+        rows.push(...(data as unknown as TeamReturn[]).map((item) => ({ ...item, ...asWorkflow(item), returnVersion: item.returnVersion ?? 1 })));
         if (data.length < 500) return rows;
       }
+    },
+    async getReturn(id) {
+      const { data, error } = await client.from("tax_returns").select(teamReturnColumns).eq("id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) return null;
+      const item = data as unknown as TeamReturn;
+      return { ...item, ...asWorkflow(item), returnVersion: item.returnVersion ?? 1 };
     },
     async updateWorkflow(id, workflow) {
       const current = await client.from("tax_returns").select("stage, stage_entered_at").eq("id", id).eq("revision", workflow.revision).maybeSingle();
@@ -1894,7 +2018,18 @@ function supabaseStore(client: SupabaseClient): Store {
       return (data as TaxReturn[]).map((item) => ({ ...item, returnVersion: item.returnVersion ?? 1 }));
     },
     async createReturn(input) {
-      const handoff = await this.getAssignments();
+      const assignments = await this.getAssignments();
+      const picked = [assignments.preparerId, assignments.reviewerId].filter((id): id is string => Boolean(id));
+      const active = new Set<string>();
+      if (picked.length) {
+        const staff = await client.from("profiles").select("id").in("id", picked).eq("role", "staff").eq("staff_status", "active");
+        if (staff.error) throw new Error(staff.error.message);
+        for (const row of (staff.data ?? []) as { id: string }[]) active.add(row.id);
+      }
+      const handoff = {
+        preparerId: assignments.preparerId && active.has(assignments.preparerId) ? assignments.preparerId : null,
+        reviewerId: assignments.reviewerId && active.has(assignments.reviewerId) ? assignments.reviewerId : null,
+      };
       const { error } = await client.from("tax_returns").insert({
         profile_id: input.profileId, tax_year: input.taxYear,
         entity: input.entity, taxpayer_type: input.taxpayerType,
@@ -1928,6 +2063,17 @@ function supabaseStore(client: SupabaseClient): Store {
       const { error } = await client.from("office_hours").upsert({ id: "firm", hours: parsed, updated_at: new Date().toISOString() });
       if (error) throw new Error(error.message);
     },
+    async getSavedReplies() {
+      const { data, error } = await client.from("inbox_saved_replies").select("replies").eq("id", "firm").maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data ? parseSavedReplies(data.replies) : null) ?? defaultSavedReplies();
+    },
+    async saveSavedReplies(replies) {
+      const parsed = parseSavedReplies(replies);
+      if (!parsed) throw new Error("Could not read those replies.");
+      const { error } = await client.from("inbox_saved_replies").upsert({ id: "firm", replies: parsed, updated_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+    },
     async getAssignments() {
       const { data, error } = await client.from("practice_assignments").select("assignments").eq("id", "firm").maybeSingle();
       if (error) {
@@ -1943,7 +2089,8 @@ function supabaseStore(client: SupabaseClient): Store {
     },
     async recordFirmSignature(input, png) {
       const signatureSha256 = signatureFingerprint(png);
-      await client.storage.from(bucket).upload(`firm/signature-audits/${signatureSha256}.png`, png, { contentType: "image/png", upsert: true });
+      const upload = await client.storage.from(bucket).upload(`firm/signature-audits/${signatureSha256}.png`, png, { contentType: "image/png", upsert: true });
+      if (upload.error) throw new Error(upload.error.message);
       const { error } = await client.from("firm_signature_audits").insert({
         id: randomUUID(),
         signed_at: input.signedAt,
@@ -1957,7 +2104,7 @@ function supabaseStore(client: SupabaseClient): Store {
         signature_sha256: signatureSha256,
         date_label: input.dateLabel,
       });
-      if (error && error.code !== "PGRST205" && error.code !== "42P01") throw new Error(error.message);
+      if (error && error.code !== "23505" && error.code !== "PGRST205" && error.code !== "42P01") throw new Error(error.message);
     },
     async getSignInMethods() {
       const { data, error } = await client.from("sign_in_methods").select("methods").eq("id", "firm").maybeSingle();
@@ -1973,28 +2120,30 @@ function supabaseStore(client: SupabaseClient): Store {
       const { error } = await client.from("sign_in_methods").upsert({ id: "firm", methods: parsed, updated_at: new Date().toISOString() });
       if (error) throw new Error(error.message);
     },
-    async listTasks() {
-      const profiles = await this.listProfiles();
-      const { data, error } = await client.from("tasks").select("*");
+    async getDefaultStaffAccess() {
+      const { data, error } = await client.from("staff_access_defaults").select("access").eq("id", "firm").maybeSingle();
       if (error) {
+        if (error.code === "PGRST205" || error.code === "42P01") return noStaffAccess();
         throw new Error(error.message);
       }
-      const existing = ((data ?? []) as Array<Record<string, string>>).map(taskFromRow);
-      const missing = profiles
-        .filter((profile) => profile.role === "client")
-        .flatMap((profile) =>
-          taskKinds
-            .filter((kind) => !existing.some((task) => task.profileId === profile.id && task.kind === kind))
-            .map((kind) => ({ profile_id: profile.id, kind, status: "open", note: "" })),
-        );
-      if (missing.length === 0) {
-        return existing;
-      }
-      const { data: inserted, error: insertError } = await client.from("tasks").insert(missing).select("*");
-      if (insertError) {
-        throw new Error(insertError.message);
-      }
-      return [...existing, ...((inserted ?? []) as Array<Record<string, string>>).map(taskFromRow)];
+      return readableStaffAccess(data?.access);
+    },
+    async saveDefaultStaffAccess(access) {
+      const parsed = parseStaffAccess(access);
+      if (!parsed) throw new Error("Those access settings could not be read.");
+      const { error } = await client.from("staff_access_defaults").upsert({ id: "firm", access: parsed, updated_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+    },
+    async updateStaffAccess(id, access) {
+      const parsed = parseStaffAccess(access);
+      if (!parsed) throw new Error("Those access settings could not be read.");
+      const { data, error } = await client.from("profiles").update({ staff_access: parsed }).eq("id", id).eq("role", "staff").select("*").maybeSingle();
+      if (error) throw new Error(error.message);
+      return data ? fromRow(data as ProfileRow) : null;
+    },
+    async listTasks() {
+      const rows = await selectAll<Record<string, string>>((from, to) => client.from("tasks").select("*").order("id").range(from, to));
+      return rows.map(taskFromRow);
     },
     async setTaskStatus(id, status) {
       const { data, error } = await client
@@ -2046,6 +2195,7 @@ function supabaseStore(client: SupabaseClient): Store {
         name,
         staff_rank: staffRank,
         staff_status: "active",
+        staff_access: await this.getDefaultStaffAccess(),
       }).select("*").single();
       if (error) {
         throw new Error(error.message);
@@ -2085,6 +2235,20 @@ function supabaseStore(client: SupabaseClient): Store {
         throw new Error(error.message);
       }
       return data ? fromRow(data as ProfileRow) : null;
+    },
+    async setProfileArchived(id, archived) {
+      const { data, error } = await client.from("profiles").update({ archived_at: archived ? new Date().toISOString() : null }).eq("id", id).select("*").maybeSingle();
+      if (error) throw new Error(error.message);
+      return data ? fromRow(data as ProfileRow) : null;
+    },
+    async deleteDocument(id) {
+      const { data, error } = await client.from("documents").update({ deleted_at: new Date().toISOString() }).eq("id", id).is("deleted_at", null).select("*").maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) return null;
+      const row = data as Record<string, string | null>;
+      const removed = await client.storage.from(bucket).remove([String(row.storage_path)]);
+      if (removed.error) reportError("Document storage cleanup failed", removed.error);
+      return documentFromRow(row);
     },
     async listTags() {
       return remoteListTags(client);

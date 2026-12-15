@@ -1,9 +1,11 @@
 "use client";
 
 import type { ReactElement } from "react";
+import { LockedSection } from "@/components/locked-section";
 import { InvoiceForm } from "@/components/return-workspace/invoice-form";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { InvoiceStatus, QuoteLine } from "@/lib/types";
+import type { BillingDesk } from "@/lib/integrations/invoicing-provider";
 
 export function InvoiceDialog({
   trigger,
@@ -12,9 +14,9 @@ export function InvoiceDialog({
   profileId,
   returnId,
   invoice,
-  quickBooks = false,
-  quickBooksHref = null,
+  billing = null,
   canSendInvoice = false,
+  locked = false,
 }: {
   trigger?: ReactElement;
   open?: boolean;
@@ -22,9 +24,9 @@ export function InvoiceDialog({
   profileId: string;
   returnId: string;
   invoice: { id?: string; amountCents: number; status: InvoiceStatus; instructions: string; lines?: QuoteLine[] } | null;
-  quickBooks?: boolean;
-  quickBooksHref?: string | null;
+  billing?: BillingDesk | null;
   canSendInvoice?: boolean;
+  locked?: boolean;
 }) {
   const controlled = open !== undefined ? { open, onOpenChange } : {};
   return (
@@ -35,7 +37,7 @@ export function InvoiceDialog({
           <DialogTitle>Invoice</DialogTitle>
           <DialogDescription>The draft comes from the price list. Change a line if this engagement needs a different fee, then approve it before the client pays.</DialogDescription>
         </DialogHeader>
-        <InvoiceForm profileId={profileId} returnId={returnId} invoice={invoice} quickBooks={quickBooks} quickBooksHref={quickBooksHref} canSendInvoice={canSendInvoice} />
+        {locked ? <LockedSection area="billing" /> : <InvoiceForm profileId={profileId} returnId={returnId} invoice={invoice} billing={billing} canSendInvoice={canSendInvoice} />}
       </DialogContent>
     </Dialog>
   );

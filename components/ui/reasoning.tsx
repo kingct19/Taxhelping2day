@@ -4,7 +4,7 @@ import NumberFlow, { NumberFlowGroup } from "@number-flow/react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { ShimmerText } from "@/components/ui/shimmer-text";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { ChevronRight } from "@/lib/icons";
 import { ease } from "@/lib/motion";
 import { useControllableState } from "@/lib/use-controllable-state";

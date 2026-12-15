@@ -7,6 +7,7 @@ export type PrefillProfile = {
   zip: string;
   phone?: string;
   spouseName?: string;
+  services?: string;
 };
 
 function matchField(fieldName: string, profile: PrefillProfile): string | null {
@@ -48,6 +49,10 @@ function matchField(fieldName: string, profile: PrefillProfile): string | null {
       return profile.name.trim().split(/\s+/)[0] || null;
     case "last name":
       return profile.name.trim().split(/\s+/).slice(1).join(" ") || null;
+    case "services":
+    case "services provided":
+    case "scope of services":
+      return profile.services?.trim() || null;
     default:
       return null;
   }

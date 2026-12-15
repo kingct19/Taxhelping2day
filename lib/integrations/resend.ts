@@ -2,6 +2,8 @@ import { Resend } from "resend";
 import { emailTemplateFields, fillTemplate, readEmailTemplates, resendHtml, resendMarkup, reservedResendVariable, type EmailTemplateId, type EmailTemplates } from "@/lib/email-templates";
 import { resendAccess } from "@/lib/integrations/resend-auth";
 import { getIntegrations } from "@/lib/integrations/repository";
+import { firm } from "@/lib/firm";
+import { reportError } from "@/lib/monitoring";
 
 export type ResendConfig = {
   fromName: string;
@@ -149,22 +151,24 @@ async function savedConfig(): Promise<ResendConfig | null> {
   }
 }
 
+function envSender(): { apiKey: string; from: string } | null {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM;
+  if (!apiKey || !from) return null;
+  return { apiKey, from };
+}
+
 export async function firmSender(): Promise<{ apiKey: string; from: string } | null> {
   try {
     const connection = await getIntegrations().readConnection("resend");
     if (connection?.token || connection?.refresh) {
       const config = readResendConfig(connection.config);
-      if (!config.fromEmail) return null;
-      return { apiKey: await resendAccess(), from: formatFrom(config) };
+      if (config.fromEmail) return { apiKey: await resendAccess(), from: formatFrom(config) };
     }
   } catch (error) {
-    console.error(error);
-    return null;
+    reportError("Resend connection failed; using RESEND_API_KEY", error);
   }
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.EMAIL_FROM;
-  if (!apiKey || !from) return null;
-  return { apiKey, from };
+  return envSender();
 }
 
 export async function firmEmailReady(): Promise<boolean> {
@@ -203,6 +207,7 @@ export async function sendFirmEmail(input: {
     const templated = await new Resend(sender.apiKey).emails.send({
       from: sender.from,
       to: input.to,
+      replyTo: firm.email,
       subject: input.subject,
       template: { id: deskTemplateAlias(input.templateId), variables },
     }, options);
@@ -210,7 +215,7 @@ export async function sendFirmEmail(input: {
     if (templated.error.name !== "not_found") return { error: templated.error.message };
   }
   const result = await new Resend(sender.apiKey).emails.send(
-    { from: sender.from, to: input.to, subject: input.subject, text: input.text },
+    { from: sender.from, to: input.to, replyTo: firm.email, subject: input.subject, text: input.text },
     options,
   );
   if (result.error) return { error: result.error.message };

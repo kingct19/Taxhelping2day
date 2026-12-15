@@ -4,7 +4,7 @@ import { Meter } from "@base-ui/react/meter";
 import { Popover } from "@base-ui/react/popover";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { Loader, Warning } from "@/lib/icons";
 import { ease } from "@/lib/motion";
 

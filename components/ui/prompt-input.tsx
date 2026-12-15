@@ -4,7 +4,7 @@ import { Toggle } from "@base-ui/react/toggle";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { cn } from "@/lib/cn";
+import { cn } from "@/lib/utils";
 import { ArrowUp, ChevronDown, File as FileIcon, Paperclip, Upload, Warning, X } from "@/lib/icons";
 import { ease, spring } from "@/lib/motion";
 import { useControllableState } from "@/lib/use-controllable-state";
