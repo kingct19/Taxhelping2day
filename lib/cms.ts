@@ -265,23 +265,24 @@ async function loadContent(payload: Payload, read: ReadOptions): Promise<SiteCon
   };
 }
 
-async function loadPublished(): Promise<SiteContent> {
+// Bump when the shape of SiteContent changes so cached entries from older code are never read.
+const contentShape = "3";
+
+// Errors must escape the cached function so a CMS outage is never stored as the published content.
+const cachedPublished = unstable_cache(async () => loadContent(await getPayload({ config }), publishedRead), [siteContentTag, contentShape], {
+  tags: [siteContentTag],
+  revalidate: 3600,
+});
+
+async function publishedContent(): Promise<SiteContent> {
   if (!cmsConfigured()) return defaultContent;
   try {
-    return await loadContent(await getPayload({ config }), publishedRead);
+    return await cachedPublished();
   } catch (error) {
     Sentry.captureException(error);
     return defaultContent;
   }
 }
-
-// Bump when the shape of SiteContent changes so cached entries from older code are never read.
-const contentShape = "2";
-
-const publishedContent = unstable_cache(loadPublished, [siteContentTag, contentShape], {
-  tags: [siteContentTag],
-  revalidate: 3600,
-});
 
 const draftContent = cache(async (): Promise<SiteContent> => {
   if (!cmsConfigured()) return defaultContent;
